@@ -4,6 +4,9 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
+overrides:
+  babel-plugin-jsx-dom-expressions>parse5: 8.1.1
+
 importers:
 
   .:
@@ -17,18 +20,15 @@ importers:
       '@tauri-apps/api':
         specifier: ^2
         version: 2.13.0
-      '@tauri-apps/plugin-opener':
-        specifier: ^2
-        version: 2.7.3
       i18next:
         specifier: ^27.2.16
         version: 27.2.16(typescript@6.0.3)
       i18next-icu:
         specifier: ^2.7.1
-        version: 2.7.1(intl-messageformat@13.0.0)
+        version: 2.7.1(intl-messageformat@12.2.2)
       intl-messageformat:
-        specifier: ^13.0.0
-        version: 13.0.0
+        specifier: ^12.2.2
+        version: 12.2.2
       solid-js:
         specifier: ^1.9.3
         version: 1.9.21
@@ -452,9 +452,6 @@ packages:
     engines: {node: '>= 10'}
     hasBin: true
 
-  '@tauri-apps/plugin-opener@2.7.3':
-    resolution: {integrity: sha512-Nm+v7vLBCDzYZxrmCJhpMgtPsPsKt5myMs7SMU/aBjPOmAFI1RrHfhMz7t5KlxjMOzRcelyNq1/j0pmC9SmBVA==}
-
   '@types/babel__core@7.20.5':
     resolution: {integrity: sha512-qoQprZvz5wQFJwMDqeseRXWv3rqMvhgpbXFfVyWhbx9X47POIA6i/+dXefEmZKoAgOaTdaIgNSMqMIU61yRyzA==}
 
@@ -520,9 +517,9 @@ packages:
     resolution: {integrity: sha512-2NjfiEb9rnQdwYRribMsOKy+XV7pCs4tMw3Irqmdfw6re4dHxGdTkrbdXH54kdkOy2SOPN191ORPDpWN4K9zQQ==}
     engines: {node: '>=10.13.0'}
 
-  entities@6.0.1:
-    resolution: {integrity: sha512-aN97NXWF6AWBTahfVOIrB/NShkzi5H7F9r1s9mD3cDj4Ko5f2qhhVoYMibXF7GlLveb/D2ioWay8lxI97Ven3g==}
-    engines: {node: '>=0.12'}
+  entities@9.0.0:
+    resolution: {integrity: sha512-oJFNDJg3kTPwAD1cNn2+WmUq4wFoo09npc3Ydf1D7ED4smRiWrsKnaLxykrTWgyGEcusc87P5dxlAleol9kpkg==}
+    engines: {node: '>=20.19.0'}
 
   escalade@3.2.0:
     resolution: {integrity: sha512-WUj2qlxaQtO4g6Pq5c29GTcWGDyd8itL8zTlipgECz3JesAiiOKotd8JU6otB3PACgG6xkJUyVhboMS+bje/jA==}
@@ -566,8 +563,8 @@ packages:
       typescript:
         optional: true
 
-  intl-messageformat@13.0.0:
-    resolution: {integrity: sha512-vsGvnD+9LZNd069hpMX8kOQKFQLcoRoFhnO9bTtDUIG1oaBN1/zhk2XxmDZaEZKO0VTazCfB3MK3P6YL7B3Qrg==}
+  intl-messageformat@12.2.2:
+    resolution: {integrity: sha512-tDkCDsIeW9iuvFeowjsbwmGZbYUbnqVkanDlgkzUZl1H5Um7Tp7OJEHNeUpW5MQo5MxEM2XzPt8IZJ5TFv47YQ==}
 
   is-what@4.1.16:
     resolution: {integrity: sha512-ZhMwEosbFJkA0YhFnNDgTM4ZxDRsS6HqTo7qsZM08fehyRYIYa0yHu5R6mgo1n/8MgaPBXiPimPD77baVFYg+A==}
@@ -692,8 +689,8 @@ packages:
     resolution: {integrity: sha512-y/7KPRPlbPTIQqq+nXYiP3FPcnKP/9jGrMDENgjy72T2S6XhtnSjry0wbQhi7h/CR5BuR5Q4gN7zURnq9BEWIA==}
     engines: {node: '>=18'}
 
-  parse5@7.3.0:
-    resolution: {integrity: sha512-IInvU7fabl34qmi9gY8XOVxhYyMyuH2xUNpb2q8/Y+7552KlejkRvqvD19nMoUW/uQGGbqNpA6Tufu5FL5BZgw==}
+  parse5@8.1.1:
+    resolution: {integrity: sha512-EcR/6WDcU7b2N3vQSxKALCk9lXGtUMQxXio008OEMBE0kavu/7JLfBEeFPzi43nMqVDSbEn3QCK+BMCc9zO//w==}
 
   picocolors@1.1.1:
     resolution: {integrity: sha512-xceH2snhtb5M9liqDsmEw56le376mTZkEX/jEb/RxNFyegNul7eNslCXP9FDj/Lcu0X8KEyMceP2ntpaHrDEVA==}
@@ -1155,10 +1152,6 @@ snapshots:
       '@tauri-apps/cli-win32-ia32-msvc': 2.13.1
       '@tauri-apps/cli-win32-x64-msvc': 2.13.1
 
-  '@tauri-apps/plugin-opener@2.7.3':
-    dependencies:
-      '@tauri-apps/api': 2.13.0
-
   '@types/babel__core@7.20.5':
     dependencies:
       '@babel/parser': 7.29.21
@@ -1187,7 +1180,7 @@ snapshots:
       '@babel/plugin-syntax-jsx': 7.29.17(@babel/core@7.29.21)
       '@babel/types': 7.29.20
       html-entities: 2.3.3
-      parse5: 7.3.0
+      parse5: 8.1.1
 
   babel-preset-solid@1.9.19(@babel/core@7.29.21)(solid-js@1.9.21):
     dependencies:
@@ -1225,7 +1218,7 @@ snapshots:
       graceful-fs: 4.2.12
       tapable: 2.3.6
 
-  entities@6.0.1: {}
+  entities@9.0.0: {}
 
   escalade@3.2.0: {}
 
@@ -1242,15 +1235,15 @@ snapshots:
 
   html-entities@2.3.3: {}
 
-  i18next-icu@2.7.1(intl-messageformat@13.0.0):
+  i18next-icu@2.7.1(intl-messageformat@12.2.2):
     dependencies:
-      intl-messageformat: 13.0.0
+      intl-messageformat: 12.2.2
 
   i18next@27.2.16(typescript@6.0.3):
     optionalDependencies:
       typescript: 6.0.3
 
-  intl-messageformat@13.0.0:
+  intl-messageformat@12.2.2:
     dependencies:
       '@formatjs/fast-memoize': 3.1.8
       '@formatjs/icu-messageformat-parser': 3.5.23
@@ -1335,9 +1328,9 @@ snapshots:
 
   node-releases@2.0.70: {}
 
-  parse5@7.3.0:
+  parse5@8.1.1:
     dependencies:
-      entities: 6.0.1
+      entities: 9.0.0
 
   picocolors@1.1.1: {}
 

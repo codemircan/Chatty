@@ -8,17 +8,18 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "serve": "vite preview",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "test": "pnpm build && node --test proxy/server.test.mjs && cargo test --locked --manifest-path src-tauri/Cargo.toml --lib && pnpm exec playwright test && node tests/native.mjs",
+    "release:windows": "pnpm test && pnpm tauri build && node tests/package.mjs"
   },
   "license": "SEE LICENSE IN LICENSE",
   "dependencies": {
     "@tailwindcss/vite": "^4.3.5",
     "@tanstack/solid-virtual": "^3.14.4",
     "@tauri-apps/api": "^2",
-    "@tauri-apps/plugin-opener": "^2",
     "i18next": "^27.2.16",
     "i18next-icu": "^2.7.1",
-    "intl-messageformat": "^13.0.0",
+    "intl-messageformat": "^12.2.2",
     "solid-js": "^1.9.3",
     "tailwindcss": "^4.3.5"
   },

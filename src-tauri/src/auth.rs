@@ -275,14 +275,13 @@ pub async fn account(auth: tauri::State<'_, Auth>) -> Result<Status> {
         match entry()?.get_secret() {
             Ok(raw) => {
                 let saved: Saved = serde_json::from_slice(&raw).map_err(|_| "vault")?;
-                if let Some(url) = &saved.config.proxy {
-                    if cfg
+                if let Some(url) = &saved.config.proxy
+                    && (cfg
                         .as_ref()
                         .is_none_or(|c| c.proxy.as_ref() != Some(url) || c.id != saved.config.id)
-                        || saved.config.secret.is_some()
-                    {
-                        return Err("authConfig");
-                    }
+                        || saved.config.secret.is_some())
+                {
+                    return Err("authConfig");
                 }
                 let s = exchange(&client(), saved.config, None, &saved.refresh).await?;
                 install(&mut slot, s).await?;
@@ -298,10 +297,10 @@ pub async fn account(auth: tauri::State<'_, Auth>) -> Result<Status> {
 }
 #[tauri::command]
 pub fn cancel_login(auth: tauri::State<Auth>) {
-    if let Ok(mut guard) = auth.cancel.lock() {
-        if let Some(tx) = guard.take() {
-            let _ = tx.send(());
-        }
+    if let Ok(mut guard) = auth.cancel.lock()
+        && let Some(tx) = guard.take()
+    {
+        let _ = tx.send(());
     }
 }
 #[tauri::command]
@@ -390,7 +389,7 @@ pub async fn send_chat(
         .lock()
         .map_err(|_| "missing")?
         .get(&name)
-        .and_then(|b| b.1.as_ref())
+        .and_then(|b| b.channel.as_ref())
         .map(|c| c.user_id)
         .filter(|id| *id > 0)
         .ok_or("missing")?;
@@ -641,7 +640,7 @@ fn temporary_windows_vault_roundtrip() {
 async fn renew(session: &mut Session, c: &Client) -> Result<()> {
     if Instant::now() >= session.until {
         let mut next = exchange(
-            &c,
+            c,
             session.saved.config.clone(),
             None,
             &session.saved.refresh,
@@ -670,7 +669,7 @@ async fn role(state: &super::State, name: &str, s: &Session) -> Result<(&'static
         .lock()
         .map_err(|_| "missing")?
         .get(name)
-        .and_then(|b| b.1.as_ref())
+        .and_then(|b| b.channel.as_ref())
         .map(|c| c.user_id)
         .filter(|n| *n > 0)
         .ok_or("missing")?;
@@ -772,7 +771,7 @@ pub async fn moderate(
         let rooms = state.rooms.lock().map_err(|_| "missing")?;
         let msg = rooms
             .get(&name)
-            .and_then(|b| b.0.iter().find(|m| m.id == request.message))
+            .and_then(|b| b.messages.iter().find(|m| m.id == request.message))
             .ok_or("staleMessage")?;
         if msg.is_deleted && matches!(request.action, Action::Delete) {
             return Err("staleMessage");
@@ -796,7 +795,7 @@ pub async fn moderate(
     {
         b.deleted(&request.message);
         b.refresh_all();
-        if let Some(m) = b.0.iter().find(|l| l.id == request.message) {
+        if let Some(m) = b.messages.iter().find(|l| l.id == request.message) {
             state.archive.record(&name, std::slice::from_ref(m));
         }
     }

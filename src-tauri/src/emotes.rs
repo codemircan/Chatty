@@ -124,6 +124,14 @@ impl Catalog {
             });
         }
         let s = &line.content;
+        if !s.contains("[emote:")
+            && !s
+                .split_whitespace()
+                .any(|word| self.local.contains_key(word) || self.global.contains_key(word))
+        {
+            line.parts.clear();
+            return;
+        }
         let mut start = 0;
         let mut parts = Vec::new();
         for cap in TOKENS.captures_iter(s) {

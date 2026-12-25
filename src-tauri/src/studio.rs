@@ -48,13 +48,14 @@ impl Tools {
 }
 impl Buffer {
     pub fn deleted(&mut self, id: &str) {
-        if let Some(m) = self.0.iter_mut().find(|m| m.id == id) {
+        if let Some(m) = self.messages.iter_mut().find(|m| m.id == id) {
+            self.revision = self.revision.wrapping_add(1);
             m.is_deleted = true
         }
     }
     fn snapshot(&self) -> String {
         let mut rows: Vec<_> = self
-            .0
+            .messages
             .iter()
             .rev()
             .filter(|m| !m.filtered && !m.is_deleted)
@@ -68,7 +69,7 @@ impl Buffer {
 #[tauri::command]
 pub fn tools(name: String, state: tauri::State<State>) -> Result<(String, Option<String>)> {
     let rooms = state.rooms.lock().map_err(|_| "missing")?;
-    let t = &rooms.get(&name).ok_or("missing")?.4;
+    let t = &rooms.get(&name).ok_or("missing")?.tools;
     Ok((t.words.clone(), t.running.as_ref().map(|s| s.0.clone())))
 }
 #[tauri::command]
@@ -79,14 +80,15 @@ pub fn filter_words(
 ) -> Result<Vec<String>> {
     let mut rooms = state.rooms.lock().map_err(|_| "missing")?;
     let b = rooms.get_mut(&name).ok_or("missing")?;
-    b.4.configure(words)?;
+    b.tools.configure(words)?;
     let mut ids = vec![];
-    for line in &mut b.0 {
-        line.filtered = b.4.hidden(&line.content);
+    for line in &mut b.messages {
+        line.filtered = b.tools.hidden(&line.content);
         if line.filtered {
             ids.push(line.id.clone())
         }
     }
+    b.revision = b.revision.wrapping_add(1);
     b.refresh_all();
     Ok(ids)
 }
@@ -96,17 +98,17 @@ async fn stream(
     name: String,
     mut end: watch::Receiver<()>,
 ) {
-    let mut last = String::new();
+    let mut last = None;
     let mut timer = tokio::time::interval(std::time::Duration::from_millis(150));
     loop {
         tokio::select! {biased;
         _=end.changed()=>break,
         incoming=socket.recv()=>if !matches!(incoming,Some(Ok(Message::Ping(_)|Message::Pong(_)))){break},
         _=timer.tick()=>{
-        let Some(rows)=rooms.upgrade().and_then(|r|r.lock().ok()?.get(&name).map(Buffer::snapshot))else{break};
-        if last!=rows{
-        if !matches!(tokio::time::timeout(std::time::Duration::from_secs(2),socket.send(Message::Text(rows.clone().into()))).await,Ok(Ok(()))){break}
-        last=rows
+        let Some(frame)=rooms.upgrade().and_then(|r|r.lock().ok()?.get(&name).map(|b| (Some(b.revision)!=last).then(|| (b.revision,b.snapshot()))))else{break};
+        if let Some((revision,rows))=frame{
+        if !matches!(tokio::time::timeout(std::time::Duration::from_secs(2),socket.send(Message::Text(rows.into()))).await,Ok(Ok(()))){break}
+        last=Some(revision)
         }
         }
         }
@@ -123,10 +125,10 @@ async fn start(rooms: Arc<Rooms>, name: String) -> Result<String> {
     {
         let mut locked = rooms.lock().map_err(|_| "missing")?;
         let b = locked.get_mut(&name).ok_or("missing")?;
-        if let Some((old, _)) = &b.4.running {
+        if let Some((old, _)) = &b.tools.running {
             return Ok(old.clone());
         }
-        b.4.running = Some((url.clone(), stop));
+        b.tools.running = Some((url.clone(), stop));
     }
     let weak = Arc::downgrade(&rooms);
     let rx = shutdown.clone();
@@ -156,7 +158,7 @@ pub async fn overlay(
         return start(state.rooms.clone(), name).await.map(Some);
     }
     let mut rooms = state.rooms.lock().map_err(|_| "missing")?;
-    rooms.get_mut(&name).ok_or("missing")?.4.running = None;
+    rooms.get_mut(&name).ok_or("missing")?.tools.running = None;
     Ok(None)
 }
 
@@ -184,11 +186,11 @@ mod tests {
         let mut b = Buffer::default();
         b.add(line("a", "hello 🎉"));
         b.add(line("b", "secret"));
-        b.0[1].filtered = true;
+        b.messages[1].filtered = true;
         b.add(line("c", "deleted"));
         b.deleted("c");
-        assert_eq!(b.0.len(), 3);
-        assert!(b.0[2].is_deleted);
+        assert_eq!(b.messages.len(), 3);
+        assert!(b.messages[2].is_deleted);
         let rooms = Arc::new(Mutex::new(HashMap::from([("demo".to_string(), b)])));
         let url = start(rooms.clone(), "demo".into()).await.unwrap();
         assert!(url.starts_with("http://127.0.0.1:"));

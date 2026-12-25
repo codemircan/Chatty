@@ -1,0 +1,2 @@
+overrides:
+  'babel-plugin-jsx-dom-expressions>parse5': 8.1.1

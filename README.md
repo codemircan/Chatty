@@ -100,3 +100,18 @@ Choose **Layouts** in the toolbar. Viewer merges tabs. Moderator adds a mentions
 Enter a name in Layouts to save the current workspace in local WebView storage. Select a saved name to restore its channels, tab groups and panel sizes. This replaces the current workspace and can close channels. Layouts contain no chat messages.
 
 For the Windows native window test, run `pnpm build` then `node tests/native.mjs`. It starts a temporary Vite preview on port 1420 and verifies that a hidden WebView2 window attaches to a synthetic Rust channel.
+
+## Reading busy chats
+
+Scroll up to hold the current rows while new messages arrive. Select **Jump to latest** to resume following the stream. Each paused panel retains up to 1,000 additional row references. Messages that have left the channel buffer can no longer reflect later edits or moderation events. **Chat appearance** saves compact spacing and larger text independently on this device.
+
+## Windows release checks
+
+Use Windows x64 with Microsoft Edge, WebView2, Node.js 24 and pnpm 11. Install the prerequisites above and keep port 1420 free.
+
+1. Run `pnpm install --frozen-lockfile`, `pnpm peers check` and `pnpm audit`.
+2. Run `pnpm test` for the production frontend build, proxy tests, offline Rust suite, Edge tests and native WebView2 test. The load test submits 100 batches of 50 messages over five seconds through simulated IPC. It checks virtualization, follow mode, scroll position and appearance preferences. The p95 timing measures synchronous callback time, excluding paint and network latency.
+3. Run the live checks in **Verification** separately. These require an active Kick channel.
+4. Run `pnpm release:windows` to repeat the local suite, build the optimized executable and NSIS installer, verify version consistency and executable headers, and generate `src-tauri/target/release/SHA256SUMS.txt`. Paths in the checksum file are relative to that release directory.
+
+Local builds are unsigned by default. Before publishing a stable release, verify installation, upgrade and removal on a clean Windows profile, exercise sign-in and moderation with a dedicated test account, and run a sustained multi-channel session. Sign distribution binaries and regenerate checksums with `node tests/package.mjs` after signing.

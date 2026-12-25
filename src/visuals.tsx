@@ -40,6 +40,13 @@ const emotes = pref("showEmotes", true),
   ),
   badges = pref("showBadges", true),
   styles = pref("styles", false);
+const compact = pref("compactChat", false),
+  large = pref("largeText", false);
+function syncAppearance() {
+  document.documentElement.classList.toggle("compact", compact.value());
+  document.documentElement.classList.toggle("large", large.value());
+}
+syncAppearance();
 export function VisualSettings() {
   const [visible, show] = createSignal(false);
   function key(e: KeyboardEvent) {
@@ -54,7 +61,20 @@ export function VisualSettings() {
         title={i18n.t("visuals")}
         onClick={() => show(true)}
       >
-        ◐
+        <svg
+          aria-hidden="true"
+          width="18"
+          height="18"
+          viewBox="0 0 24 24"
+          stroke="currentColor"
+          stroke-width="1.8"
+          fill="none"
+          stroke-linecap="round"
+        >
+          <path d="M3 7h5m5 0h8M3 17h9m5 0h4" />
+          <circle cx="10.5" cy="7" r="2.5" />
+          <circle cx="14.5" cy="17" r="2.5" />
+        </svg>
       </button>
       <Show when={visible()}>
         <div class="shade" onClick={() => show(false)}>
@@ -72,14 +92,17 @@ export function VisualSettings() {
                 ×
               </button>
             </h2>
-            <For each={[emotes, motion, badges, styles]}>
+            <For each={[compact, large, emotes, motion, badges, styles]}>
               {(item) => (
                 <label>
                   {i18n.t(item.key)}
                   <input
                     type="checkbox"
                     checked={item.value()}
-                    onChange={() => item.toggle()}
+                    onChange={() => {
+                      item.toggle();
+                      syncAppearance();
+                    }}
                   />
                 </label>
               )}

@@ -1,4 +1,7 @@
 {
+  "jumpLive": "Jump to latest",
+  "compactChat": "Compact rows",
+  "largeText": "Larger chat text",
   "closePanel": "Close panel",
   "keepDays": "Keep messages for 1–3,650 days",
   "invalidRange": "Check the date range or retention period.",

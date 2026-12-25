@@ -7,41 +7,51 @@ pub struct Views {
     pub status: Option<&'static str>,
 }
 impl Views {
+    pub fn targets(&mut self, status: &'static str) -> Vec<Sink<live::Update>> {
+        self.status = Some(status);
+        self.primary
+            .iter()
+            .chain(self.extra.values().flatten())
+            .cloned()
+            .collect()
+    }
     pub fn publish(&mut self, u: &live::Update) {
-        self.status = Some(u.status);
-        if let Some(listener) = &self.primary {
-            let _ = listener.send(u.clone());
-        }
-        for listener in self.extra.values().flatten() {
-            let _ = listener.send(u.clone());
-        }
+        deliver(self.targets(u.status), u.clone())
     }
     pub fn empty(&self) -> bool {
         self.primary.is_none() && self.extra.is_empty()
     }
 }
+pub fn deliver(mut targets: Vec<Sink<live::Update>>, update: live::Update) {
+    if let Some(last) = targets.pop() {
+        for listener in targets {
+            let _ = listener.send(update.clone());
+        }
+        let _ = last.send(update);
+    }
+}
 impl Buffer {
     pub fn refresh_all(&self) {
-        if let Some(listener) = &self.5.primary {
+        if let Some(listener) = &self.views.primary {
             let _ = listener.send(live::Update {
                 status: "snapshot",
-                lines: self.0.iter().cloned().collect(),
+                lines: self.messages.iter().cloned().collect(),
             });
         }
         self.refresh_extra();
     }
     pub fn refresh_extra(&self) {
-        for listener in self.5.extra.values().flatten() {
+        for listener in self.views.extra.values().flatten() {
             let _ = listener.send(live::Update {
                 status: "snapshot",
-                lines: self.0.iter().cloned().collect(),
+                lines: self.messages.iter().cloned().collect(),
             });
         }
     }
 }
 pub fn release(state: &State, label: &str) {
     if let Ok(mut rooms) = state.rooms.lock() {
-        rooms.retain(|_, b| b.5.extra.remove(label).is_none() || !b.5.empty());
+        rooms.retain(|_, b| b.views.extra.remove(label).is_none() || !b.views.empty());
     }
 }
 #[tauri::command]
@@ -55,10 +65,10 @@ pub async fn popout(
     {
         let mut rooms = state.rooms.lock().map_err(|_| "windowError")?;
         let b = rooms.get_mut(&name).ok_or("missing")?;
-        if b.5.extra.len() >= 8 {
+        if b.views.extra.len() >= 8 {
             return Err("windowLimit");
         }
-        b.5.extra.insert(label.clone(), None);
+        b.views.extra.insert(label.clone(), None);
     }
     let view = WebviewWindowBuilder::new(
         &app,
@@ -86,16 +96,16 @@ pub fn attach_chat(
 ) -> Result<(), &'static str> {
     let mut rooms = state.rooms.lock().map_err(|_| "windowError")?;
     let b = rooms.get_mut(&name).ok_or("missing")?;
-    let slot = b.5.extra.get_mut(window.label()).ok_or("windowError")?;
+    let slot = b.views.extra.get_mut(window.label()).ok_or("windowError")?;
     updates
         .send(live::Update {
             status: "snapshot",
-            lines: b.0.iter().cloned().collect(),
+            lines: b.messages.iter().cloned().collect(),
         })
         .map_err(|_| "windowError")?;
     updates
         .send(live::Update {
-            status: b.5.status.unwrap_or("connecting"),
+            status: b.views.status.unwrap_or("connecting"),
             lines: vec![],
         })
         .map_err(|_| "windowError")?;
@@ -122,17 +132,19 @@ mod tests {
             archive: Default::default(),
             client: Client::new(),
         };
-        let mut b = Buffer::default();
-        b.1 = Some(Channel {
-            user_id: 1,
-            livestream: None,
-            id: 1,
-            chatroom: Room { id: 1 },
-        });
+        let mut b = Buffer {
+            channel: Some(Channel {
+                user_id: 1,
+                livestream: None,
+                id: 1,
+                chatroom: Room { id: 1 },
+            }),
+            ..Default::default()
+        };
         let (cancel, mut stop) = tokio::sync::oneshot::channel();
-        b.2 = Some(cancel);
+        b.cancel = Some(cancel);
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-        b.5.extra.insert(
+        b.views.extra.insert(
             "chat-a".into(),
             Some(Sink::new(move |body| {
                 tx.send(body).unwrap();
@@ -149,9 +161,9 @@ mod tests {
         {
             let mut all = state.rooms.lock().unwrap();
             let room = all.get_mut("one").unwrap();
-            room.5.primary = None;
-            assert!(!room.5.empty());
-            room.5.publish(&live::Update {
+            room.views.primary = None;
+            assert!(!room.views.empty());
+            room.views.publish(&live::Update {
                 status: "live",
                 lines: vec![],
             });
@@ -201,7 +213,7 @@ fn native_popout() {
                         .lock()
                         .unwrap()
                         .get("sample")
-                        .is_some_and(|b| b.5.extra.values().any(Option::is_some));
+                        .is_some_and(|b| b.views.extra.values().any(Option::is_some));
                     if subscribed {
                         handle.exit(0);
                         return;

@@ -40,70 +40,116 @@ const time = new Intl.DateTimeFormat(i18n.language, {
   hour: "2-digit",
   minute: "2-digit",
 });
+function timestamp(value: string) {
+  const ms = Date.parse(value);
+  return Number.isFinite(ms) ? time.format(ms) : "—";
+}
 function History(props: { name: string; lines: Line[] }) {
   let el!: HTMLDivElement;
+  const [paused, pause] = createSignal(false);
+  const incoming = createMemo(() => props.lines);
+  const rows = createMemo<Line[]>((previous) => {
+    const next = incoming();
+    if (!paused() || !previous.length || !next.length) return next;
+    const changed = new Map(next.map((row) => [row.id, row]));
+    return previous.map((row) => changed.get(row.id) ?? row);
+  }, []);
   const list = createVirtualizer({
     get count() {
-      return props.lines.length;
+      return rows().length;
     },
     getScrollElement: () => el,
     estimateSize: () => 36,
     overscan: 6,
   });
-  let follow = true;
+  let frame = 0,
+    lastTop = 0;
+  function follow() {
+    if (frame || paused()) return;
+    frame = requestAnimationFrame(() => {
+      frame = 0;
+      if (!paused()) {
+        el.scrollTop = el.scrollHeight;
+        lastTop = el.scrollTop;
+      }
+    });
+  }
   createEffect(() => {
-    const rows = props.lines;
-    if (follow && rows.length)
-      requestAnimationFrame(() => {
-        if (follow && el.isConnected)
-          list.scrollToIndex(rows.length - 1, { align: "end" });
-      });
+    rows();
+    list.getTotalSize();
+    follow();
   });
-  onMount(() =>
-    requestAnimationFrame(() => {
-      if (props.lines.length)
-        list.scrollToIndex(props.lines.length - 1, { align: "end" });
-    }),
-  );
+  onMount(() => {
+    const observer = new ResizeObserver(follow);
+    observer.observe(el);
+    onCleanup(() => observer.disconnect());
+  });
+  onCleanup(() => cancelAnimationFrame(frame));
   return (
-    <div
-      class="history"
-      onScroll={() => {
-        follow = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
-      }}
-      ref={el}
-      tabindex="0"
-    >
-      <Show when={props.lines.length} fallback={<p>{t("empty")}</p>}>
-        <div
-          style={{ height: list.getTotalSize() + "px", position: "relative" }}
+    <div class="timeline">
+      <div
+        class="history"
+        onScroll={() => {
+          const gap = el.scrollHeight - el.scrollTop - el.clientHeight;
+          if (gap <= 2) pause(false);
+          else if (el.scrollTop < lastTop - 2) pause(true);
+          lastTop = el.scrollTop;
+        }}
+        ref={el}
+        tabindex="0"
+      >
+        <Show when={rows().length} fallback={<p>{t("empty")}</p>}>
+          <div
+            style={{ height: list.getTotalSize() + "px", position: "relative" }}
+          >
+            <For each={list.getVirtualItems()}>
+              {(item) => {
+                const line = () => rows()[item.index];
+                return (
+                  <Show when={line()}>
+                    <article
+                      data-index={item.index}
+                      ref={(node) => list.measureElement(node)}
+                      style={{ transform: "translateY(" + item.start + "px)" }}
+                    >
+                      <time>{timestamp(line().created_at)}</time>
+                      <VisualMessage
+                        line={line()}
+                        inspect={() =>
+                          setPanel({ name: props.name, line: line() })
+                        }
+                      />
+                    </article>
+                  </Show>
+                );
+              }}
+            </For>
+          </div>
+        </Show>
+      </div>
+      <Show when={paused()}>
+        <button
+          class="jump"
+          onClick={() => {
+            pause(false);
+            follow();
+          }}
         >
-          <For each={list.getVirtualItems()}>
-            {(item) => {
-              const line = () => props.lines[item.index];
-              return (
-                <article
-                  data-index={item.index}
-                  ref={(node) => list.measureElement(node)}
-                  style={{ transform: "translateY(" + item.start + "px)" }}
-                >
-                  <time>{time.format(new Date(line().created_at))}</time>
-                  <VisualMessage
-                    line={line()}
-                    inspect={() => setPanel({ name: props.name, line: line() })}
-                  />
-                </article>
-              );
-            }}
-          </For>
-        </div>
+          {t("jumpLive")}
+        </button>
       </Show>
     </div>
   );
 }
-function applyBatch(prev: Line[], lines: Line[]) {
+function applyBatch(
+  prev: Line[],
+  lines: Line[],
+  notify?: (visible: Line[]) => void,
+) {
   const removed = new Set(lines.filter((l) => l.is_deleted).map((l) => l.id));
-  const result = prev.concat(lines.filter((l) => !l.is_deleted)).slice(-1000);
+  const fresh = lines.filter((l) => !l.is_deleted);
+  notify?.(fresh.filter((l) => !l.filtered && !removed.has(l.id)));
+  const result = prev.concat(fresh).slice(-1000);
   return removed.size
     ? result.map((l) => (removed.has(l.id) ? { ...l, is_deleted: true } : l))
     : result;
@@ -163,16 +209,10 @@ export default function App() {
       }
       if (status !== currentStatus(name)) change(status);
       if (lines.length) {
-        const removed = new Set(
-          lines.filter((l) => l.is_deleted).map((l) => l.id),
-        );
-        const fresh = lines.filter((l) => !l.is_deleted);
-        const visible = fresh.filter((l) => !l.filtered && !removed.has(l.id));
-        if (visible.length) notify(name, visible);
-        setTabs((prev) => {
-          const rows = applyBatch(prev[name], lines);
-          return { ...prev, [name]: rows };
+        const rows = applyBatch(tabs()[name], lines, (visible) => {
+          if (visible.length) notify(name, visible);
         });
+        setTabs((prev) => ({ ...prev, [name]: rows }));
       }
     };
     void invoke<Line[]>("catalog", { name })
@@ -291,6 +331,23 @@ export default function App() {
       loading(false);
     }
   }
+  async function restoreRooms(names: string[]) {
+    const pending = names.values();
+    async function worker() {
+      for (const n of pending) {
+        if (streams.has(n)) continue;
+        try {
+          await fetchRoom(n);
+        } catch (e) {
+          setStatus((s) => ({ ...s, [n]: String(e) }));
+          report(e);
+        }
+      }
+    }
+    await Promise.all(
+      Array.from({ length: Math.min(3, names.length) }, worker),
+    );
+  }
   onMount(async () => {
     try {
       const raw = await invoke<string | null>("layout", { data: null });
@@ -301,13 +358,7 @@ export default function App() {
     loading(true);
     setReady(true);
     const names = [...new Set(all().map((t) => t.name))];
-    for (const n of names)
-      try {
-        await fetchRoom(n);
-      } catch (e) {
-        setStatus((s) => ({ ...s, [n]: String(e) }));
-        report(e);
-      }
+    await restoreRooms(names);
     loading(false);
   });
   const [resizing, setResizing] = createSignal(false);
@@ -320,7 +371,7 @@ export default function App() {
     previous = data;
     saves = saves
       .then(async () => {
-        await invoke("layout", { data });
+        if (data === previous) await invoke("layout", { data });
       })
       .catch(() => {
         fail("layoutError");
@@ -489,13 +540,7 @@ export default function App() {
         setMenu();
         fail("");
       });
-      for (const n of needed)
-        if (!streams.has(n))
-          try {
-            await fetchRoom(n);
-          } catch (e) {
-            report(e);
-          }
+      await restoreRooms([...needed]);
     } catch (e) {
       report(e);
     } finally {
@@ -593,7 +638,27 @@ export default function App() {
                 title={t(key)}
                 onClick={() => display(key)}
               >
-                {["⌕", "▤", "◫"][i()]}
+                <svg
+                  aria-hidden="true"
+                  width="19"
+                  height="19"
+                  viewBox="0 0 24 24"
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  fill="none"
+                  stroke-linejoin="round"
+                  stroke-linecap="round"
+                >
+                  <path
+                    d={
+                      [
+                        "M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6",
+                        "M2 3h20v5H2zM4 8v13h16V8M9 12h6",
+                        "M3 3h18v18H3zM11 3v18M11 12h10",
+                      ][i()]
+                    }
+                  />
+                </svg>
               </button>
             )}
           </For>
@@ -747,7 +812,12 @@ export default function App() {
                         <>
                           <header>
                             <b>{name}</b>
-                            <span>{t(currentStatus(name))}</span>
+                            <span
+                              class="connection"
+                              data-state={currentStatus(name)}
+                            >
+                              {t(currentStatus(name))}
+                            </span>
                             <button
                               disabled={busy()}
                               onClick={() => open(name, g, undefined, true)}

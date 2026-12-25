@@ -383,7 +383,7 @@ pub async fn search_messages(state: tauri::State<'_, State>, mut query: Query) -
             .lock()
             .map_err(|_| ERROR)?
             .iter()
-            .filter_map(|(name, b)| Some((name.clone(), b.4.pattern.clone()?)))
+            .filter_map(|(name, b)| Some((name.clone(), b.tools.pattern.clone()?)))
             .collect();
         return state.archive.search(query).await;
     }
@@ -392,7 +392,7 @@ pub async fn search_messages(state: tauri::State<'_, State>, mut query: Query) -
         let rooms = state.rooms.lock().map_err(|_| ERROR)?;
         for (name, b) in rooms.iter() {
             if query.channel.is_empty() || query.channel == *name {
-                rows.extend(b.0.iter().filter_map(|l| Row::from(name, l)))
+                rows.extend(b.messages.iter().filter_map(|l| Row::from(name, l)))
             }
         }
     }

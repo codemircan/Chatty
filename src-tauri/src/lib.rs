@@ -53,23 +53,28 @@ struct Page {
     messages: Vec<Line>,
 }
 #[derive(Default)]
-struct Buffer(
-    VecDeque<Line>,
-    Option<Channel>,
-    Option<tokio::sync::oneshot::Sender<()>>,
-    emotes::Catalog,
-    studio::Tools,
-    windows::Views,
-);
+struct Buffer {
+    messages: VecDeque<Line>,
+    ids: std::collections::HashSet<String>,
+    channel: Option<Channel>,
+    cancel: Option<tokio::sync::oneshot::Sender<()>>,
+    catalog: emotes::Catalog,
+    tools: studio::Tools,
+    views: windows::Views,
+    revision: u64,
+}
 impl Buffer {
     fn add(&mut self, line: Line) {
-        if self.0.iter().any(|m| m.id == line.id) {
+        if !self.ids.insert(line.id.clone()) {
             return;
         }
-        if self.0.len() >= 1000 {
-            self.0.pop_front();
+        if self.messages.len() >= 1000
+            && let Some(old) = self.messages.pop_front()
+        {
+            self.ids.remove(&old.id);
         }
-        self.0.push_back(line);
+        self.revision = self.revision.wrapping_add(1);
+        self.messages.push_back(line);
     }
 }
 struct State {
@@ -132,34 +137,41 @@ async fn recent(
     }
     let buffer = rooms.entry(name.clone()).or_default();
     let broadcasting = channel.livestream.is_some();
-    buffer.1 = Some(channel);
+    buffer.channel = Some(channel);
 
     for mut line in lines {
-        buffer.3.decorate(&mut line);
-        line.filtered = buffer.4.hidden(&line.content);
+        buffer.catalog.decorate(&mut line);
+        line.filtered = buffer.tools.hidden(&line.content);
         buffer.add(line)
     }
-    Ok((name, buffer.0.iter().cloned().collect(), broadcasting))
+    Ok((
+        name,
+        buffer.messages.iter().cloned().collect(),
+        broadcasting,
+    ))
 }
 #[tauri::command]
 async fn catalog(name: String, state: tauri::State<'_, State>) -> Result<Vec<Line>, ()> {
     let uid = {
         let all = state.rooms.lock().map_err(|_| ())?;
-        all.get(&name).and_then(|b| b.1.as_ref()).ok_or(())?.user_id
+        all.get(&name)
+            .and_then(|b| b.channel.as_ref())
+            .ok_or(())?
+            .user_id
     };
     let catalog = emotes::load(&state.client, uid).await;
     let mut rooms = state.rooms.lock().map_err(|_| ())?;
     let buffer = rooms.get_mut(&name).ok_or(())?;
-    if buffer.1.as_ref().is_none_or(|c| c.user_id != uid) {
+    if buffer.channel.as_ref().is_none_or(|c| c.user_id != uid) {
         return Err(());
     }
-    buffer.3 = catalog;
-    for line in &mut buffer.0 {
-        buffer.3.decorate(line)
+    buffer.catalog = catalog;
+    for line in &mut buffer.messages {
+        buffer.catalog.decorate(line)
     }
     buffer.refresh_extra();
     Ok(buffer
-        .0
+        .messages
         .iter()
         .filter(|line| !line.parts.is_empty())
         .cloned()
@@ -167,12 +179,12 @@ async fn catalog(name: String, state: tauri::State<'_, State>) -> Result<Vec<Lin
 }
 #[tauri::command]
 fn forget(name: String, state: tauri::State<State>) {
-    if let Ok(mut rooms) = state.rooms.lock() {
-        if let Some(b) = rooms.get_mut(&name) {
-            b.5.primary = None;
-            if b.5.empty() {
-                rooms.remove(&name);
-            }
+    if let Ok(mut rooms) = state.rooms.lock()
+        && let Some(b) = rooms.get_mut(&name)
+    {
+        b.views.primary = None;
+        if b.views.empty() {
+            rooms.remove(&name);
         }
     }
 }
@@ -193,16 +205,16 @@ fn start_stream(
     let (channel, room) = {
         let mut rooms = state.rooms.lock().map_err(|_| "network")?;
         let b = rooms.get_mut(&name).ok_or("missing")?;
-        let c = b.1.as_ref().ok_or("missing")?;
-        b.5.primary = Some(updates);
-        if b.2.is_some() {
-            b.5.publish(&live::Update {
-                status: b.5.status.unwrap_or("connecting"),
+        let c = b.channel.as_ref().ok_or("missing")?;
+        b.views.primary = Some(updates);
+        if b.cancel.is_some() {
+            b.views.publish(&live::Update {
+                status: b.views.status.unwrap_or("connecting"),
                 lines: vec![],
             });
             return Ok(());
         }
-        b.2 = Some(cancel);
+        b.cancel = Some(cancel);
         (c.id, c.chatroom.id)
     };
     let client = state.client.clone();
@@ -222,15 +234,15 @@ fn start_stream(
                     };
                     if !update.lines.is_empty() {
                         update.lines.retain_mut(|l| {
-                            b.3.decorate(l);
-                            l.filtered = b.4.hidden(&l.content);
                             if l.is_deleted {
                                 b.deleted(&l.id);
                                 return true;
                             }
-                            if b.0.iter().any(|m| m.id == l.id) {
+                            if b.ids.contains(&l.id) {
                                 return false;
                             }
+                            b.catalog.decorate(l);
+                            l.filtered = b.tools.hidden(&l.content);
                             b.add(l.clone());
                             true
                         });
@@ -238,8 +250,10 @@ fn start_stream(
                             return true;
                         }
                     }
+                    let targets = b.views.targets(update.status);
+                    drop(all);
                     archive.record(&name, &update.lines);
-                    b.5.publish(&update);
+                    windows::deliver(targets, update);
                     true
                 })
                 .await;
@@ -250,7 +264,7 @@ fn start_stream(
                 if let Ok(mut all) = rooms.lock()
                     && let Some(b) = all.get_mut(&name)
                 {
-                    b.5.publish(&live::Update {
+                    b.views.publish(&live::Update {
                         status: if code == "network" { "retry" } else { code },
                         lines: vec![],
                     });
@@ -386,8 +400,19 @@ mod tests {
                 filtered: false,
             })
         }
-        assert_eq!(b.0.len(), 1000);
-        assert_eq!(b.0[0].id, "2");
+        assert_eq!(b.messages.len(), 1000);
+        assert_eq!(b.messages[0].id, "2");
+        assert_eq!(b.ids.len(), 1000);
+        assert!(!b.ids.contains("1"));
+        let mut row = b.messages[0].clone();
+        let version = b.revision;
+        b.add(row.clone());
+        assert_eq!(b.revision, version);
+        row.id = "1".into();
+        b.add(row);
+        assert_eq!(b.ids.len(), 1000);
+        assert!(b.ids.contains("1"));
+        assert!(!b.ids.contains("2"));
     }
     #[tokio::test]
     #[ignore]
@@ -423,14 +448,10 @@ async fn live_ipc() {
     let channel: Channel = get(&state.client, name.clone()).await.unwrap();
     state.rooms.lock().unwrap().insert(
         name.clone(),
-        Buffer(
-            Default::default(),
-            Some(channel),
-            None,
-            Default::default(),
-            Default::default(),
-            Default::default(),
-        ),
+        Buffer {
+            channel: Some(channel),
+            ..Default::default()
+        },
     );
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
     let updates = tauri::ipc::Channel::new(move |body| {
@@ -447,7 +468,7 @@ async fn live_ipc() {
         let first = &batch["lines"][0];
         assert!(first["content"].is_string());
         let b = state.rooms.lock().unwrap().remove(&name).unwrap();
-        assert_eq!(b.0.front().unwrap().id, first["id"]);
+        assert_eq!(b.messages.front().unwrap().id, first["id"]);
         drop(b);
         while rx.recv().await.is_some() {}
     };
