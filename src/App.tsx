@@ -1,0 +1,769 @@
+import { Account, Composer, username, accountOpen } from "./account";
+import { VisualMessage, VisualSettings, type VisualLine } from "./visuals";
+import { createMutable } from "solid-js/store";
+import { createMemo, onCleanup, batch, Index } from "solid-js";
+import {
+  type Tab,
+  type Group,
+  group,
+  initial,
+  restore,
+  replace,
+  prune,
+  geometry,
+} from "./dock";
+import { createSignal, For, Show, onMount, createEffect } from "solid-js";
+import { Channel, invoke } from "@tauri-apps/api/core";
+import { createVirtualizer } from "@tanstack/solid-virtual";
+import i18n from "i18next";
+import ICU from "i18next-icu";
+import "./App.css";
+
+const files = import.meta.glob<Record<string, string>>("./locales/*.json", {
+  eager: true,
+  import: "default",
+});
+const resources = Object.fromEntries(
+  Object.entries(files).map(([path, translation]) => [
+    path.split("/").pop()!.split(".")[0],
+    { translation },
+  ]),
+);
+await i18n.use(ICU).init({ resources, lng: "en", fallbackLng: "en" });
+const t = (key: string) => String(i18n.t(key));
+document.title = t("brand");
+type Line = VisualLine;
+const time = new Intl.DateTimeFormat(i18n.language, {
+  hour: "2-digit",
+  minute: "2-digit",
+});
+function History(props: { lines: Line[] }) {
+  let el!: HTMLDivElement;
+  const list = createVirtualizer({
+    get count() {
+      return props.lines.length;
+    },
+    getScrollElement: () => el,
+    estimateSize: () => 36,
+    overscan: 6,
+  });
+  let follow = true;
+  createEffect(() => {
+    const rows = props.lines;
+    if (follow && rows.length)
+      requestAnimationFrame(() => {
+        if (follow && el.isConnected)
+          list.scrollToIndex(rows.length - 1, { align: "end" });
+      });
+  });
+  onMount(() =>
+    requestAnimationFrame(() => {
+      if (props.lines.length)
+        list.scrollToIndex(props.lines.length - 1, { align: "end" });
+    }),
+  );
+  return (
+    <div
+      class="history"
+      onScroll={() => {
+        follow = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+      }}
+      ref={el}
+      tabindex="0"
+    >
+      <Show when={props.lines.length} fallback={<p>{t("empty")}</p>}>
+        <div
+          style={{ height: list.getTotalSize() + "px", position: "relative" }}
+        >
+          <For each={list.getVirtualItems()}>
+            {(item) => {
+              const line = () => props.lines[item.index];
+              return (
+                <article
+                  data-index={item.index}
+                  ref={(node) => list.measureElement(node)}
+                  style={{ transform: "translateY(" + item.start + "px)" }}
+                >
+                  <time>{time.format(new Date(line().created_at))}</time>
+                  <VisualMessage line={line()} />
+                </article>
+              );
+            }}
+          </For>
+        </div>
+      </Show>
+    </div>
+  );
+}
+export default function App() {
+  const [tabs, setTabs] = createSignal<Record<string, Line[]>>({});
+
+  const [busy, loading] = createSignal(false);
+  const [error, fail] = createSignal("");
+  const [status, setStatus] = createSignal<Record<string, string>>({});
+  const streams = new Map<string, Channel<{ status: string; lines: Line[] }>>();
+  function watch(name: string) {
+    if (streams.has(name)) return;
+    const updates = new Channel<{ status: string; lines: Line[] }>();
+    streams.set(name, updates);
+    const change = (code: string) =>
+      setStatus((prev) => ({ ...prev, [name]: code }));
+    change("connecting");
+    updates.onmessage = ({ status, lines }) => {
+      if (streams.get(name) !== updates) return;
+      if (status !== currentStatus(name)) change(status);
+      if (lines.length) notify(name, lines);
+      if (lines.length)
+        setTabs((prev) => ({
+          ...prev,
+          [name]: prev[name].concat(lines).slice(-1000),
+        }));
+    };
+    void invoke<Line[]>("catalog", { name })
+      .then((rows) => {
+        if (streams.get(name) !== updates || !rows.length) return;
+        const byId = new Map(rows.map((r) => [r.id, r]));
+        setTabs((prev) => ({
+          ...prev,
+          [name]: prev[name].map((line) => byId.get(line.id) ?? line),
+        }));
+      })
+      .catch(() => {
+        /* Keep native Kick emotes if a provider is unavailable. */
+      });
+    void invoke("watch", { name, updates }).catch(() => {
+      if (streams.get(name) === updates) {
+        streams.delete(name);
+        change("network");
+      }
+    });
+  }
+  function currentStatus(name: string) {
+    return status()[name] ?? "connecting";
+  }
+
+  const d = createMutable(initial()),
+    geo = createMemo(() => geometry(d.tree));
+  const focused = () => d.groups.find((g) => g.id === d.focus) ?? d.groups[0];
+  const [ready, setReady] = createSignal(false);
+  const [menu, setMenu] = createSignal<{
+    g: Group;
+    t: Tab;
+    x: number;
+    y: number;
+  }>();
+  const [dialog, setDialog] = createSignal("");
+  const [query, setQuery] = createSignal("");
+  const unread = createMutable<Record<string, number>>({}),
+    mentions = createMutable<Record<string, boolean>>({}),
+    broadcast = createMutable<Record<string, boolean>>({});
+  const closed: Tab[] = [];
+  let board!: HTMLDivElement;
+  function all() {
+    return d.groups.flatMap((g) => g.tabs);
+  }
+  function key(g: Group, name: string) {
+    return g.id + "/" + name;
+  }
+  function notify(name: string, lines: Line[]) {
+    for (const g of d.groups)
+      if (g.active !== name && g.tabs.some((t) => t.name === name)) {
+        const k = key(g, name);
+        unread[k] = (unread[k] ?? 0) + lines.length;
+        if (
+          d.mention &&
+          lines.some((l) =>
+            l.content
+              .toLowerCase()
+              .match(/@[a-z0-9_-]+/g)
+              ?.includes("@" + d.mention.toLowerCase()),
+          )
+        )
+          mentions[k] = true;
+      }
+  }
+  function activate(g: Group, name: string) {
+    d.focus = g.id;
+    g.active = name;
+    delete unread[key(g, name)];
+    delete mentions[key(g, name)];
+    fail("");
+    setMenu();
+    setDialog("");
+    requestAnimationFrame(() =>
+      document
+        .querySelector(".focused .selected")
+        ?.scrollIntoView({ block: "nearest", inline: "nearest" }),
+    );
+  }
+  async function fetchRoom(input: string) {
+    const [name, lines, live] = await invoke<[string, Line[], boolean]>(
+      "recent",
+      { input },
+    );
+    setTabs((prev) => ({ ...prev, [name]: lines }));
+    broadcast[name] = !!live;
+    watch(name);
+    return name;
+  }
+  function report(e: unknown) {
+    fail(i18n.exists(String(e)) ? String(e) : "network");
+  }
+  async function open(input: string, g: Group, tab?: Tab, refresh = false) {
+    if (busy()) return;
+    loading(true);
+    fail("");
+    try {
+      const name = await fetchRoom(input);
+      if (!d.groups.includes(g)) g = focused();
+      const dest = refresh
+        ? g
+        : (d.groups.find((a) => a.tabs.some((b) => b.name === name)) ?? g);
+      if (!dest.tabs.some((t) => t.name === name)) {
+        dest.tabs.push(tab ?? { name, label: "", pinned: false });
+        sort(dest);
+      }
+      if (dest !== g && !g.active && g.tabs.length) g.active = g.tabs[0].name;
+      activate(dest, name);
+    } catch (e) {
+      report(e);
+    } finally {
+      loading(false);
+    }
+  }
+  onMount(async () => {
+    try {
+      const raw = await invoke<string | null>("layout", { data: null });
+      if (raw) Object.assign(d, restore(raw));
+    } catch {
+      fail("layoutError");
+    }
+    loading(true);
+    setReady(true);
+    const names = [...new Set(all().map((t) => t.name))];
+    for (const n of names)
+      try {
+        await fetchRoom(n);
+      } catch (e) {
+        setStatus((s) => ({ ...s, [n]: String(e) }));
+        report(e);
+      }
+    loading(false);
+  });
+  const [resizing, setResizing] = createSignal(false);
+  let previous = "";
+  let saves = Promise.resolve();
+  createEffect(() => {
+    if (!ready() || resizing()) return;
+    const data = JSON.stringify(d);
+    if (data === previous) return;
+    previous = data;
+    saves = saves
+      .then(async () => {
+        await invoke("layout", { data });
+      })
+      .catch(() => {
+        fail("layoutError");
+      });
+  });
+  function sort(g: Group) {
+    g.tabs.sort((a, b) => Number(b.pinned) - Number(a.pinned));
+  }
+  function remove(g: Group, t: Tab, closing = true) {
+    if (busy()) return;
+    const pos = g.tabs.indexOf(t);
+    if (pos < 0) return;
+    g.tabs.splice(pos, 1);
+    if (g.active === t.name)
+      activate(g, g.tabs[Math.min(pos, g.tabs.length - 1)]?.name ?? "");
+    if (!g.tabs.length && d.groups.length > 1) {
+      d.tree = prune(d.tree, g.id);
+      d.groups.splice(d.groups.indexOf(g), 1);
+      d.focus = focused().id;
+    }
+    if (closing) {
+      closed.push({ ...t });
+      if (closed.length > 32) closed.shift();
+      if (!all().some((x) => x.name === t.name)) {
+        streams.delete(t.name);
+        setTabs((old) => {
+          const next = { ...old };
+          delete next[t.name];
+          return next;
+        });
+        void invoke("forget", { name: t.name });
+      }
+    }
+    setMenu();
+  }
+  function closePanel(g: Group) {
+    if (busy()) return;
+    batch(() => {
+      if (!g.tabs.length && d.groups.length > 1) {
+        d.tree = prune(d.tree, g.id);
+        d.groups.splice(d.groups.indexOf(g), 1);
+        d.focus = focused().id;
+      } else for (const tab of [...g.tabs]) remove(g, tab);
+      setMenu();
+    });
+  }
+  function reset() {
+    const selected = focused().active;
+    const g = group([
+      ...new Map(all().map((t) => [t.name, { ...t }])).values(),
+    ]);
+    sort(g);
+    if (selected) g.active = selected;
+    batch(() => {
+      d.groups = [g];
+      d.tree = g.id;
+      d.focus = g.id;
+      setMenu();
+    });
+  }
+  function split(g: Group, t: Tab, edge: string) {
+    if (d.groups.length >= 12) {
+      fail("panels");
+      return;
+    }
+    const a = group([{ ...t }]),
+      before = edge === "left" || edge === "top";
+    d.tree = replace(d.tree, g.id, {
+      axis: edge === "left" || edge === "right" ? "x" : "y",
+      ratio: 0.5,
+      a: before ? a.id : g.id,
+      b: before ? g.id : a.id,
+    });
+    d.groups.push(a);
+    activate(a, t.name);
+  }
+  let drag: { g: Group; t: Tab } | undefined;
+  const [preview, show] = createSignal("");
+  function over(e: DragEvent, g: Group) {
+    if (!drag) return;
+    e.preventDefault();
+    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    const x = (e.clientX - rect.left) / rect.width,
+      y = (e.clientY - rect.top) / rect.height;
+    const edge =
+      y < 0.22
+        ? "top"
+        : y > 0.78
+          ? "bottom"
+          : x < 0.23
+            ? "left"
+            : x > 0.77
+              ? "right"
+              : "center";
+    show(g.id + ":" + edge);
+  }
+  function drop(e: DragEvent, g: Group, before?: Tab) {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!drag) return;
+    const { g: src, t } = drag;
+    drag = undefined;
+    const edge = before ? "center" : (preview().split(":")[1] ?? "center");
+    show("");
+    batch(() => {
+      if (edge !== "center") {
+        if (d.groups.length >= 12) return fail("panels");
+        split(g, t, edge);
+        const target = d.focus;
+        if (g !== src || src.tabs.length > 1) remove(src, t, false);
+        d.focus = target;
+        return;
+      }
+      if (src === g && before === t) return;
+      const index = before ? g.tabs.indexOf(before) : g.tabs.length;
+      if (src === g) g.tabs.splice(g.tabs.indexOf(t), 1);
+      else remove(src, t, false);
+      if (!g.tabs.some((v) => v.name === t.name)) g.tabs.splice(index, 0, t);
+      sort(g);
+      activate(g, t.name);
+    });
+  }
+  function popup(g: Group, t: Tab, e: MouseEvent) {
+    e.preventDefault();
+    d.focus = g.id;
+    setMenu({
+      g,
+      t,
+      x: Math.max(0, Math.min(innerWidth - 205, e.clientX)),
+      y: Math.max(0, Math.min(innerHeight - 335, e.clientY)),
+    });
+  }
+  let editing: Tab | undefined;
+  function openDialog(mode: string, t?: Tab) {
+    editing = t;
+    setQuery(t ? t.label || t.name : mode === "mention" ? d.mention : "");
+    setMenu();
+    setDialog(mode);
+    requestAnimationFrame(() =>
+      document.querySelector<HTMLInputElement>(".modal input")?.select(),
+    );
+  }
+  function shortcuts(e: KeyboardEvent) {
+    if (e.key === "Escape") {
+      setDialog("");
+      setMenu();
+      return;
+    }
+    if (!e.ctrlKey || busy() || dialog() || accountOpen()) return;
+    const g = focused(),
+      i = g.tabs.findIndex((t) => t.name === g.active),
+      t = g.tabs[i],
+      k = e.key.toLowerCase();
+    if (k === "t" && e.shiftKey) {
+      const b = closed.pop();
+      if (b) void open(b.name, g, b);
+    } else if (k === "t") activate(g, "");
+    else if (k === "w") {
+      if (t) remove(g, t);
+      else if (g.tabs.length) activate(g, g.tabs[0].name);
+    } else if (k === "k") openDialog("search");
+    else if (e.code === "Backslash" && t)
+      split(g, t, e.shiftKey ? "bottom" : "right");
+    else if (k === "tab" && g.tabs.length)
+      activate(
+        g,
+        g.tabs[(i + (e.shiftKey ? -1 : 1) + g.tabs.length) % g.tabs.length]
+          .name,
+      );
+    else if (/^[1-9]$/.test(k) && g.tabs[+k - 1])
+      activate(g, g.tabs[+k - 1].name);
+    else return;
+    e.preventDefault();
+  }
+  window.addEventListener("keydown", shortcuts);
+  onCleanup(() => window.removeEventListener("keydown", shortcuts));
+  const clamp = (v: number) => Math.max(0.15, Math.min(0.85, v));
+  function resize(
+    e: PointerEvent,
+    b: ReturnType<typeof geometry>["bars"][number],
+  ) {
+    e.preventDefault();
+    setResizing(true);
+    const r = board.getBoundingClientRect();
+    const move = (ev: PointerEvent) => {
+      const p =
+        b.node.axis === "x"
+          ? (ev.clientX - r.left) / r.width
+          : (ev.clientY - r.top) / r.height;
+      b.node.ratio = clamp((p * 100 - b.start) / b.size);
+    };
+    const end = () => {
+      setResizing(false);
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", end);
+      window.removeEventListener("pointercancel", end);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", end);
+    window.addEventListener("pointercancel", end);
+  }
+  return (
+    <main onPointerDown={() => setMenu()}>
+      <header class="top">
+        <strong>
+          <i />
+          {t("brand")}
+        </strong>
+        <button class="finder" onClick={() => openDialog("search")}>
+          {t("search")} <kbd>Ctrl K</kbd>
+        </button>
+        <button
+          title={t("mention")}
+          aria-label={t("mention")}
+          onClick={() => openDialog("mention")}
+        >
+          @
+        </button>
+        <VisualSettings />
+        <Account />
+      </header>
+      <div class="board" ref={board}>
+        <Show when={ready()}>
+          <For each={d.groups}>
+            {(g) => {
+              const current = () => g.tabs.find((v) => v.name === g.active);
+              return (
+                <section
+                  classList={{ focused: g.id === d.focus }}
+                  style={geo().boxes.get(g.id)}
+                  onPointerDown={() => (d.focus = g.id)}
+                  onFocusIn={() => (d.focus = g.id)}
+                >
+                  <nav>
+                    <div
+                      class="strip"
+                      onWheel={(e) => {
+                        if (e.deltaY) e.currentTarget.scrollLeft += e.deltaY;
+                      }}
+                    >
+                      <For each={g.tabs}>
+                        {(tab) => (
+                          <div
+                            classList={{ selected: g.active === tab.name }}
+                            draggable={!busy()}
+                            onDragStart={(e) => {
+                              drag = { g, t: tab };
+                              e.dataTransfer!.setData("text/plain", tab.name);
+                            }}
+                            onDragEnd={() => {
+                              drag = undefined;
+                              show("");
+                            }}
+                            onDragOver={(e) => {
+                              if (drag) {
+                                e.preventDefault();
+                                show("");
+                              }
+                            }}
+                            onDrop={(e) => drop(e, g, tab)}
+                            onContextMenu={(e) => popup(g, tab, e)}
+                          >
+                            <button
+                              title={tab.name}
+                              onClick={() => activate(g, tab.name)}
+                            >
+                              <Show when={tab.pinned}>◆ </Show>
+                              <Show when={broadcast[tab.name]}>
+                                <small title={t("broadcast")}>● </small>
+                              </Show>
+                              {tab.label || tab.name}
+                              <Show when={mentions[key(g, tab.name)]}> @</Show>
+                              <Show when={unread[key(g, tab.name)]}>
+                                <em>{unread[key(g, tab.name)]}</em>
+                              </Show>
+                            </button>
+                            <button
+                              aria-label={t("close")}
+                              disabled={busy()}
+                              onClick={() => remove(g, tab)}
+                            >
+                              ×
+                            </button>
+                          </div>
+                        )}
+                      </For>
+                    </div>
+                    <button
+                      aria-label={t("add")}
+                      disabled={busy()}
+                      onClick={() => activate(g, "")}
+                    >
+                      ＋
+                    </button>
+                    <Show when={!current() && d.groups.length > 1}>
+                      <button
+                        aria-label={t("closePanel")}
+                        onClick={() => closePanel(g)}
+                      >
+                        ×
+                      </button>
+                    </Show>{" "}
+                    <Show when={current()}>
+                      {(tab) => (
+                        <button
+                          aria-label={t("actions")}
+                          onClick={(e) => popup(g, tab(), e)}
+                        >
+                          •••
+                        </button>
+                      )}
+                    </Show>
+                  </nav>
+                  <div
+                    class="body"
+                    onDragOver={(e) => over(e, g)}
+                    onDrop={(e) => drop(e, g)}
+                    onDragLeave={(e) => {
+                      if (!e.currentTarget.contains(e.relatedTarget as Node))
+                        show("");
+                    }}
+                  >
+                    <Show
+                      when={g.active}
+                      keyed
+                      fallback={
+                        <form
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            void open(
+                              String(
+                                new FormData(e.currentTarget).get("channel"),
+                              ),
+                              g,
+                            );
+                          }}
+                        >
+                          <i />
+                          <h1>{t("headline")}</h1>
+                          <p>{t("hint")}</p>
+                          <input
+                            autofocus
+                            required
+                            name="channel"
+                            aria-label={t("placeholder")}
+                            placeholder={t("placeholder")}
+                          />
+                          <button disabled={busy()}>
+                            {t(busy() ? "loading" : "open")}
+                          </button>
+                        </form>
+                      }
+                    >
+                      {(name) => (
+                        <>
+                          <header>
+                            <b>{name}</b>
+                            <span>{t(currentStatus(name))}</span>
+                            <button
+                              disabled={busy()}
+                              onClick={() => open(name, g, undefined, true)}
+                            >
+                              {t("refresh")}
+                            </button>
+                          </header>
+                          <History lines={tabs()[name] ?? []} />
+                          <Composer name={name} />
+                        </>
+                      )}
+                    </Show>
+                    <Show when={preview().startsWith(g.id + ":")}>
+                      <div class={"preview " + preview().split(":")[1]} />
+                    </Show>
+                  </div>
+                </section>
+              );
+            }}
+          </For>
+        </Show>
+        <Index each={geo().bars}>
+          {(b) => (
+            <div
+              class={"divider " + b().node.axis}
+              role="separator"
+              aria-label={t("resize")}
+              tabindex="0"
+              aria-orientation={
+                b().node.axis === "x" ? "vertical" : "horizontal"
+              }
+              aria-valuenow={Math.round(b().node.ratio * 100)}
+              style={b().css}
+              onPointerDown={(e) => resize(e, b())}
+              onDblClick={() => (b().node.ratio = 0.5)}
+              onKeyDown={(e) => {
+                if (e.key.startsWith("Arrow")) {
+                  e.preventDefault();
+                  b().node.ratio = clamp(
+                    b().node.ratio + (/Right|Down/.test(e.key) ? 0.05 : -0.05),
+                  );
+                }
+              }}
+            />
+          )}
+        </Index>
+      </div>
+      <Show when={error()}>
+        <aside role="alert">{t(error())}</aside>
+      </Show>
+      <footer>
+        {username() || t("mode")}{" "}
+        <Show when={focused()?.active}>
+          {" "}
+          · {t(currentStatus(focused().active))}
+        </Show>
+      </footer>
+      <Show when={menu()} keyed>
+        {(m) => (
+          <div
+            class="popup"
+            style={{ left: m.x + "px", top: m.y + "px" }}
+            onPointerDown={(e) => e.stopPropagation()}
+          >
+            <button
+              onClick={() => {
+                m.t.pinned = !m.t.pinned;
+                sort(m.g);
+                setMenu();
+              }}
+            >
+              {t(m.t.pinned ? "unpin" : "pin")}
+            </button>
+            <button onClick={() => openDialog("rename", m.t)}>
+              {t("rename")}
+            </button>
+            <button onClick={() => split(m.g, m.t, "right")}>
+              {t("right")}
+            </button>
+            <button onClick={() => split(m.g, m.t, "bottom")}>
+              {t("below")}
+            </button>
+            <button onClick={() => remove(m.g, m.t)}>{t("close")}</button>
+            <Show when={d.groups.length > 1}>
+              <button onClick={() => closePanel(m.g)}>{t("closePanel")}</button>
+              <button onClick={reset}>{t("reset")}</button>
+            </Show>
+          </div>
+        )}
+      </Show>
+      <Show when={dialog()}>
+        <div class="shade" onClick={() => setDialog("")}>
+          <form
+            class="modal"
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (dialog() === "search") {
+                document
+                  .querySelector<HTMLButtonElement>(".results button")
+                  ?.click();
+                return;
+              }
+              if (editing) editing.label = query().trim();
+              else d.mention = query().trim().replace(/^@/, "");
+              setDialog("");
+            }}
+          >
+            <h2>{t(dialog())}</h2>
+            <input
+              aria-label={t(dialog())}
+              maxlength="48"
+              value={query()}
+              onInput={(e) => setQuery(e.currentTarget.value)}
+            />
+            <Show
+              when={dialog() === "search"}
+              fallback={<button>{t("save")}</button>}
+            >
+              <div class="results">
+                <For each={d.groups}>
+                  {(g) => (
+                    <For
+                      each={g.tabs.filter((a) =>
+                        (a.name + " " + a.label)
+                          .toLowerCase()
+                          .includes(query().toLowerCase()),
+                      )}
+                    >
+                      {(a) => (
+                        <button
+                          type="button"
+                          onClick={() => activate(g, a.name)}
+                        >
+                          {a.label || a.name}
+                        </button>
+                      )}
+                    </For>
+                  )}
+                </For>
+              </div>
+            </Show>
+          </form>
+        </div>
+      </Show>
+    </main>
+  );
+}

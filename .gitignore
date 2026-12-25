@@ -1,0 +1,49 @@
+# JavaScript and frontend builds
+node_modules/
+.pnpm-store/
+dist/
+.vite/
+*.tsbuildinfo
+coverage/
+test-results/
+playwright-report/
+blob-report/
+
+# Rust and Tauri
+target/
+src-tauri/gen/
+*.pdb
+*.exe
+*.msi
+
+# Local configuration, credentials and signing keys
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.pfx
+*.p12
+*.key.pub
+*.credentials.json
+secrets/
+config.local.json
+
+# Chatty runtime data
+layout.json
+config.json
+*.sqlite*
+*.db
+*.db-*
+*.log
+logs/
+.cache/
+
+# Local editor and OS files
+.vscode/*
+!.vscode/extensions.json
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
+*.swp

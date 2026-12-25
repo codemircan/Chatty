@@ -1,0 +1,390 @@
+import { test, expect } from "@playwright/test";
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => {
+    let count = 0;
+    Object.assign(window, {
+      __TAURI_INTERNALS__: {
+        transformCallback: () => 1,
+        invoke: async (cmd: string, args: { input: string }) => {
+          if (cmd === "account") return { name: null, managed: false };
+          if (cmd === "login") return "Viewer";
+          if (cmd === "logout") return;
+          if (cmd === "send_chat") {
+            const w = window as any;
+            (w.sent ??= []).push(args);
+            await new Promise((r) => setTimeout(r, 100));
+            if ((args as any).content === "blocked") throw "limited";
+            return "message-id";
+          }
+          if (cmd === "catalog") return [];
+          if (cmd === "layout") {
+            const data = (args as any).data;
+            if (data === null) return localStorage.getItem("layout");
+            localStorage.setItem("layout", data);
+            return;
+          }
+          if (cmd === "forget") {
+            (window as any).forgotten = true;
+            return;
+          }
+          if (cmd === "watch") {
+            (window as any).watches = ((window as any).watches || 0) + 1;
+            Object.assign(window, {
+              pushUpdate: (args as any).updates.onmessage,
+            });
+            return;
+          }
+          const name = args.input;
+          if (["invalid", "blocked", "network"].includes(name)) throw name;
+          const n = ++count;
+          return [
+            name,
+            Array.from(
+              { length: name === "empty" ? 0 : name === "many" ? 1000 : 1 },
+              (_, i) => ({
+                created_at: "2026-12-23T12:00:00Z",
+                sender: { username: name },
+                content: n + " / " + i + " Türkçe 🎉 <script>",
+              }),
+            ),
+          ];
+        },
+      },
+    });
+  });
+  await page.goto("/");
+});
+test("tabs, refresh and close", async ({ page: p }) => {
+  const button = (name: string) => p.getByRole("button", { name, exact: true });
+  await p.getByRole("textbox").fill("one");
+  await button("Open chat").click();
+  await expect(p.locator("article")).toContainText("1 / 0 Türkçe 🎉 <script>");
+  await button("Refresh").click();
+  await expect(p.locator("article")).toContainText("2 / 0");
+  await button("New channel").click();
+  await p.getByRole("textbox").fill("two");
+  await p.getByRole("textbox").press("Enter");
+  await expect(p.locator("article")).toContainText("two");
+  await button("one").click();
+  await expect(p.locator("article")).toContainText("one");
+  await button("Close channel").first().click();
+  await expect(p.locator("article")).toContainText("two");
+  await button("Close channel").click();
+  await expect(p.getByRole("textbox")).toBeVisible();
+});
+test("errors and empty state", async ({ page: p }) => {
+  for (const [name, msg] of [
+    ["invalid", "valid Kick"],
+    ["blocked", "limited access"],
+    ["network", "Could not reach"],
+  ]) {
+    await p.getByRole("textbox").fill(name);
+    await p.getByRole("textbox").press("Enter");
+    await expect(p.getByRole("alert")).toContainText(msg);
+  }
+  await p.getByRole("textbox").fill("empty");
+  await p.getByRole("textbox").press("Enter");
+  await expect(p.getByText("No recent messages.")).toBeVisible();
+});
+test("virtualization", async ({ page: p }) => {
+  await p.getByRole("textbox").fill("many");
+  await p.getByRole("textbox").press("Enter");
+  await expect(p.locator("article").last()).toContainText("1 / 999");
+  expect(await p.locator("article").count()).toBeLessThan(50);
+  await p.locator(".history").evaluate((el) => (el.scrollTop = 0));
+  await expect(p.locator("article").first()).toContainText("1 / 0");
+  await p.screenshot({ path: "test-results/chat.png" });
+});
+
+test("subscription, delivery, reconnect and stale stream", async ({
+  page: p,
+}) => {
+  await p.getByRole("textbox").fill("demo");
+  await p.getByRole("textbox").press("Enter");
+  await expect(p.locator("footer")).toContainText("Connecting");
+  const push = async (status: string) =>
+    p.evaluate(
+      (status) =>
+        (window as any).pushUpdate({
+          status,
+          lines:
+            status === "live"
+              ? [
+                  {
+                    content: "new message",
+                    sender: { username: "sender" },
+                    created_at: new Date().toISOString(),
+                  },
+                ]
+              : [],
+        }),
+      status,
+    );
+  await push("live");
+  await expect(p.locator("footer")).toContainText("Live chat");
+  await expect(p.getByText("new message")).toBeVisible();
+  await push("retry");
+  await expect(p.locator("footer")).toContainText("Reconnecting");
+  await p.getByRole("button", { name: "Close channel" }).click();
+  await push("live");
+  await expect(p.locator("article")).toHaveCount(0);
+});
+
+import type { Page } from "@playwright/test";
+const btn = (p: Page, name: string) =>
+  p.getByRole("button", { name, exact: true });
+async function enter(p: Page, name: string) {
+  await p.getByLabel("Channel name or URL").fill(name);
+  await p.getByLabel("Channel name or URL").press("Enter");
+  await expect(p.locator(".focused header b")).toHaveText(name);
+}
+test("split, nested resize, restore and shared subscription", async ({
+  page: p,
+}) => {
+  await enter(p, "one");
+  await btn(p, "Tab actions").click();
+  await btn(p, "Split right").click();
+  await expect(p.locator("section")).toHaveCount(2);
+  await p.keyboard.press("Control+Shift+Backslash");
+  await expect(p.locator("section")).toHaveCount(3);
+  const bar = p.locator(".divider.x");
+  const r = (await bar.boundingBox())!;
+  await p.mouse.move(r.x + 3, r.y + 20);
+  await p.mouse.down();
+  await p.mouse.move(r.x - 77, r.y + 20, { steps: 6 });
+  await p.mouse.up();
+  await expect(bar).toHaveAttribute("aria-valuenow", "40");
+  await expect
+    .poll(() =>
+      p.evaluate(() => JSON.parse(localStorage.layout || "{}").tree?.ratio),
+    )
+    .toBe(0.4);
+  await p.reload();
+  await expect(p.locator("article")).toHaveCount(3);
+  await expect(p.locator(".divider.x")).toHaveAttribute("aria-valuenow", "40");
+  expect(await p.evaluate(() => (window as any).watches)).toBe(1);
+  await p.screenshot({ path: "test-results/dock.png" });
+  await btn(p, "Close channel").last().click();
+  await expect(p.locator("section")).toHaveCount(2);
+  expect(await p.evaluate(() => (window as any).forgotten)).toBeFalsy();
+  await btn(p, "Close channel").last().click();
+  await btn(p, "Close channel").click();
+  expect(await p.evaluate(() => (window as any).forgotten)).toBeTruthy();
+});
+test("drag reorder, edge split, merge", async ({ page: p }) => {
+  await enter(p, "one");
+  await btn(p, "New channel").click();
+  await enter(p, "two");
+  await btn(p, "two").dragTo(btn(p, "one"));
+  await expect(p.locator(".strip button").first()).toHaveText("two");
+  await btn(p, "one").dragTo(p.locator(".body"), {
+    targetPosition: { x: 740, y: 200 },
+  });
+  await expect(p.locator("section")).toHaveCount(2);
+  await btn(p, "one").dragTo(p.locator(".body").first(), {
+    targetPosition: { x: 180, y: 200 },
+  });
+  await expect(p.locator("section")).toHaveCount(1);
+  await expect(p.locator(".selected")).toContainText("one");
+});
+test("pin, rename, search, close, reopen", async ({ page: p }) => {
+  await enter(p, "one");
+  await p.keyboard.press("Control+t");
+  await enter(p, "two");
+  await btn(p, "two").click({ button: "right" });
+  await btn(p, "Pin tab").click();
+  await expect(p.locator(".strip button").first()).toContainText("two");
+  await btn(p, "Tab actions").click();
+  await btn(p, "Rename tab").click();
+  await p.getByRole("textbox").fill("Second");
+  await btn(p, "Save").click();
+  await p.keyboard.press("Control+k");
+  await p.getByRole("textbox").fill("one");
+  await p.keyboard.press("Enter");
+  await expect(p.locator(".selected")).toContainText("one");
+  await p.keyboard.press("Control+w");
+  await expect(p.locator(".selected")).toContainText("Second");
+  await p.keyboard.press("Control+Shift+t");
+  await expect(p.locator(".selected")).toContainText("one");
+});
+test("corrupt layout fallback", async ({ page: p }) => {
+  await p.evaluate(() =>
+    localStorage.setItem("layout", '{"version":1,"groups":[]}'),
+  );
+  await p.reload();
+  await expect(p.getByRole("alert")).toContainText("layout");
+  await enter(p, "one");
+});
+test("close panel and merge all", async ({ page: p }) => {
+  await enter(p, "one");
+  await btn(p, "Tab actions").click();
+  await btn(p, "Split right").click();
+  await btn(p, "New channel").last().click();
+  await enter(p, "two");
+  await btn(p, "Tab actions").last().click();
+  await btn(p, "Merge all panels").click();
+  await expect(p.locator("section")).toHaveCount(1);
+  await expect(p.locator(".strip>div")).toHaveCount(2);
+  await btn(p, "Tab actions").click();
+  await btn(p, "Split below").click();
+  await btn(p, "Tab actions").last().click();
+  await btn(p, "Close panel").click();
+  await expect(p.locator("section")).toHaveCount(1);
+  await expect(p.locator(".strip>div")).toHaveCount(2);
+});
+test("unread and mention on a hidden tab", async ({ page: p }) => {
+  await enter(p, "one");
+  await btn(p, "New channel").click();
+  await enter(p, "two");
+  await btn(p, "Mention username").click();
+  await p.getByRole("textbox").fill("viewer");
+  await btn(p, "Save").click();
+  await btn(p, "one").click();
+  await p.evaluate(() =>
+    (window as any).pushUpdate({
+      status: "live",
+      lines: [
+        {
+          content: "hello @Viewer!",
+          created_at: new Date().toISOString(),
+          sender: { username: "other" },
+        },
+      ],
+    }),
+  );
+  await expect(p.locator(".strip>div").last()).toContainText("@");
+  await expect(p.locator("em")).toHaveText("1");
+  await expect(p.locator("article")).toHaveCount(1);
+  await p.locator(".strip>div").last().locator("button").first().click();
+  await expect(p.locator("em")).toHaveCount(0);
+  await expect(p.getByText("hello @Viewer!")).toBeVisible();
+});
+test("visual assets, sharing, motion, consent and fallback", async ({
+  page: p,
+}) => {
+  await p.evaluate(() => {
+    const w = window as any;
+    const original = w.__TAURI_INTERNALS__.invoke;
+    w.counts = { images: 0, profiles: 0 };
+    w.__TAURI_INTERNALS__.invoke = async (cmd: string, args: any) => {
+      if (cmd === "asset") {
+        if (args.url === "bad") throw new Error("missing");
+        w.counts.images++;
+        return Uint8Array.from(
+          atob("R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=="),
+          (s) => s.charCodeAt(0),
+        ).buffer;
+      }
+      if (cmd === "cosmetics") {
+        w.counts.profiles++;
+        return {
+          676: {
+            badge: "seven",
+            paint: "linear-gradient(45deg,#ffaa00,#00ff88)",
+          },
+        };
+      }
+      const r = await original(cmd, args);
+      if (cmd === "recent") {
+        const line = r[1][0];
+        line.sender.id = 676;
+        line.sender.identity = {
+          color: "#ccddff",
+          badges_v2: [{ name: "Moderator", image_url: "mod" }],
+        };
+        line.parts = [
+          { text: "wave", url: "one", source: "7TV" },
+          { text: "wave", url: "one", source: "7TV" },
+          { text: "unavailable", url: "bad", source: "Kick" },
+        ];
+      }
+      return r;
+    };
+  });
+  await enter(p, "one");
+  await expect(p.locator("img.emote")).toHaveCount(2);
+  await expect(p.locator(".message")).toHaveText("unavailable");
+  await expect(p.locator("img.badge")).toHaveCount(1);
+  expect(await p.evaluate(() => (window as any).counts)).toEqual({
+    images: 2,
+    profiles: 0,
+  });
+  await btn(p, "Chat appearance").click();
+  await p.getByLabel("7TV paints and badges").check();
+  await expect(p.locator("bdi.painted")).toBeVisible();
+  await expect(p.locator("img.badge")).toHaveCount(2);
+  await p.getByLabel("Animated images").uncheck();
+  await expect
+    .poll(() =>
+      p
+        .locator("img.emote")
+        .first()
+        .evaluate(async (img: HTMLImageElement) => {
+          await img.decode();
+          return (await (await fetch(img.src)).blob()).type;
+        }),
+    )
+    .toBe("image/png");
+  await p.getByLabel("Emotes", { exact: true }).uncheck();
+  await expect(p.locator(".message")).toContainText("wavewave");
+  await p.getByLabel("Chat badges").uncheck();
+  await expect(p.locator("img.badge")).toHaveCount(0);
+  await btn(p, "Close settings").click();
+  await p.reload();
+  await btn(p, "Chat appearance").click();
+  for (const label of ["Emotes", "Chat badges", "Animated images"])
+    await expect(p.getByLabel(label, { exact: true })).not.toBeChecked();
+  await expect(p.getByLabel("7TV paints and badges")).toBeChecked();
+});
+
+test("sign in, send only once, retain rejected draft, log out", async ({
+  page: p,
+}) => {
+  await enter(p, "one");
+  await expect(p.locator("textarea")).toHaveCount(0);
+  await btn(p, "Sign in").click();
+  await p.getByLabel("Client ID").fill("test-id");
+  await p.getByLabel("Client secret").fill("not-a-real-secret");
+  await btn(p, "Continue with Kick").click();
+  const box = p.getByLabel("Chat message");
+  await expect(box).toBeVisible();
+  await box.fill("🎉".repeat(501));
+  await expect(btn(p, "Send")).toBeDisabled();
+  await box.fill("Hello 🎉");
+  await box.press("Shift+Enter");
+  await expect(box).toHaveValue("Hello 🎉\n");
+  await box.press("Enter");
+  await p.keyboard.press("Enter");
+  await expect(box).toHaveValue("");
+  expect(await p.evaluate(() => (window as any).sent)).toEqual([
+    { name: "one", content: "Hello 🎉\n" },
+  ]);
+  await box.fill("blocked");
+  await btn(p, "Send").click();
+  await expect(p.getByRole("alert")).toContainText("Too many");
+  await expect(box).toHaveValue("blocked");
+  await btn(p, "Viewer").click();
+  await btn(p, "Sign out on this device").click();
+  await expect(box).toHaveCount(0);
+  await expect(btn(p, "Sign in")).toBeVisible();
+  expect(await p.evaluate(() => JSON.stringify(localStorage))).not.toContain(
+    "not-a-real-secret",
+  );
+});
+test("send targets the selected panel", async ({ page: p }) => {
+  await enter(p, "one");
+  await btn(p, "Sign in").click();
+  await p.getByLabel("Client ID").fill("test-id");
+  await p.getByLabel("Client secret").fill("dummy");
+  await btn(p, "Continue with Kick").click();
+  await btn(p, "Tab actions").click();
+  await btn(p, "Split right").click();
+  await btn(p, "New channel").last().click();
+  await enter(p, "two");
+  await p.locator("textarea").last().fill("second");
+  await btn(p, "Send").last().click();
+  await expect(p.locator("textarea").last()).toHaveValue("");
+  expect(await p.evaluate(() => (window as any).sent)).toEqual([
+    { name: "two", content: "second" },
+  ]);
+});

@@ -1,0 +1,160 @@
+use super::*;
+use futures_util::{SinkExt, StreamExt};
+use serde_json::{Value, json};
+use tokio::time::{Duration, Instant, timeout};
+use tokio_tungstenite::{connect_async, tungstenite::Message};
+
+type Result<T> = std::result::Result<T, &'static str>;
+#[derive(Serialize)]
+pub struct Update {
+    pub status: &'static str,
+    pub lines: Vec<Line>,
+}
+
+async fn post(client: &Client, path: &str, body: Value) -> Result<Value> {
+    let r = client
+        .post(format!("https://web.kick.com/api/v1/realtime/{path}"))
+        .json(&body)
+        .send()
+        .await
+        .map_err(|_| "network")?;
+    match r.status().as_u16() {
+        200 => r.json().await.map_err(|_| "format"),
+        401 | 403 | 429 => Err("blocked"),
+        _ => Err("network"),
+    }
+}
+fn endpoint(url: &str) -> bool {
+    reqwest::Url::parse(url).is_ok_and(|u| {
+        u.scheme() == "wss"
+            && u.host_str()
+                .is_some_and(|h| h.ends_with(".platform.kick.com"))
+            && u.path() == "/connection/websocket"
+            && u.port().is_none()
+            && u.username().is_empty()
+            && u.password().is_none()
+    })
+}
+fn publication(frame: &Value, topic: &str) -> Option<Line> {
+    let p = &frame["push"];
+    let envelope = &p["pub"]["data"];
+    if p["channel"] != topic || envelope["event"] != r"App\Events\ChatMessageEvent" {
+        return None;
+    }
+    let data = &envelope["data"];
+    match data.as_str() {
+        Some(s) => serde_json::from_str(s).ok(),
+        None => serde_json::from_value(data.clone()).ok(),
+    }
+}
+pub async fn session(
+    client: &Client,
+    channel: u64,
+    room: u64,
+    mut emit: impl FnMut(Update) -> bool,
+) -> Result<()> {
+    let id = uuid::Uuid::new_v4().to_string();
+    let routing=post(client,&format!("channels/{channel}/chat/connection"),json!({"client":{"id":id,"type":"web"},"capabilities":{"accepted_providers":[{"provider":"centrifugo"}]}})).await?;
+    let conn = &routing["data"]["connections"][0];
+    let url = conn["credentials"]["url"]
+        .as_str()
+        .filter(|s| endpoint(s))
+        .ok_or("format")?;
+    if conn["provider"] != "centrifugo" {
+        return Err("format");
+    }
+    let auth = post(client, "auth/connection", json!({"client_id":id})).await?;
+    let token = auth["data"]["token"].as_str().ok_or("format")?;
+    let (mut ws, _) = timeout(Duration::from_secs(12), connect_async(url))
+        .await
+        .map_err(|_| "network")?
+        .map_err(|_| "network")?;
+    let topic = format!("chatrooms.{room}.v2");
+    ws.send(Message::text(
+        json!({"id":1,"connect":{"token":token,"name":"chatty"}}).to_string(),
+    ))
+    .await
+    .map_err(|_| "network")?;
+    let mut subscribed = false;
+    let mut pending = Vec::new();
+    let mut deadline = Instant::now() + Duration::from_secs(12);
+    let mut flush = Instant::now();
+    loop {
+        tokio::select! {
+        biased;
+        _=tokio::time::sleep_until(deadline)=>return Err("network"),
+        _=tokio::time::sleep_until(flush),if !pending.is_empty()=>{
+        if !emit(Update{status:"live",lines:std::mem::take(&mut pending)}){return Ok(())}
+        }
+        msg=ws.next()=>{
+        let text=match msg{
+        Some(Ok(Message::Text(t)))=>t,
+        Some(Ok(Message::Ping(_)))=>{ws.flush().await.map_err(|_|"network")?;continue}
+        Some(Ok(Message::Pong(_)))=>continue,
+        _=>return Err("network")
+        };
+        if subscribed{deadline=Instant::now()+Duration::from_secs(60);}
+        for raw in text.lines(){
+        let f:Value=serde_json::from_str(raw).map_err(|_|"format")?;
+        if f.get("error").is_some()||f["push"].get("disconnect").is_some()||f["push"].get("unsubscribe").is_some(){return Err("network")}
+        if f.as_object().is_some_and(|obj|obj.is_empty()){
+        ws.send(Message::text("{}")).await.map_err(|_|"network")?;
+        }else if f["id"]==1 && f["connect"].is_object(){
+        ws.send(Message::text(json!({"id":2,"subscribe":{"channel":topic,"flag":1}}).to_string())).await.map_err(|_|"network")?;
+        }else if f["id"]==2 && f["subscribe"].is_object(){
+        subscribed=true; deadline=Instant::now()+Duration::from_secs(60);
+        if !emit(Update{status:"live",lines:vec![]}){return Ok(())}
+        }else if subscribed && let Some(line)=publication(&f,&topic){
+        if pending.is_empty(){flush=Instant::now()+Duration::from_millis(50)}
+        pending.push(line);
+        if pending.len()>=1000 && !emit(Update{status:"live",lines:std::mem::take(&mut pending)}){return Ok(())}
+        }
+        }
+        }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn restrict_host() {
+        assert!(endpoint(
+            "wss://realtime.us-west-2.platform.kick.com/connection/websocket"
+        ));
+        assert!(!endpoint(
+            "wss://platform.kick.com.example.org/connection/websocket"
+        ));
+    }
+    #[tokio::test]
+    #[ignore]
+    async fn kick_live() {
+        let client = Client::builder()
+            .user_agent("Chatty/0.1.0")
+            .build()
+            .unwrap();
+        let slug = std::env::var("CHATTY_TEST_CHANNEL").unwrap_or("blonderabbit".into());
+        let c: Channel = get(&client, slug).await.unwrap();
+        let mut ack = false;
+        let mut received = 0;
+        timeout(
+            Duration::from_secs(45),
+            session(&client, c.id, c.chatroom.id, |update| {
+                if update.lines.is_empty() {
+                    ack = true;
+                    println!("subscription confirmed");
+                    return true;
+                }
+                assert!(ack);
+                received += update.lines.len();
+                println!("received {received} messages");
+                received < 3
+            }),
+        )
+        .await
+        .expect("no live messages within 45 seconds")
+        .unwrap();
+        assert!(received >= 3);
+    }
+}
