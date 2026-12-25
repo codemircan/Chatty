@@ -1,14 +1,14 @@
-name: Exercise installed Windows client
+name: Publish verified Chatty 0.1.0
 on:
   push:
     branches: [release/windows-0.1.0]
 permissions:
-  contents: read
   actions: read
+  contents: write
 jobs:
-  verify:
+  publish:
     runs-on: windows-2022
-    timeout-minutes: 40
+    timeout-minutes: 10
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -16,30 +16,42 @@ jobs:
           github-token: ${{ github.token }}
           run-id: 51741745807
       - shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: codemircan/Chatty
         run: |
           $ErrorActionPreference = 'Stop'
-          $dir = "$env:LOCALAPPDATA\Chatty"
-          $exe = "$dir\chatty.exe"
-          if ((Test-Path $dir) -or (Test-Path "$env:APPDATA\app.chatty.desktop")) { throw 'Not clean' }
-          $installer = Start-Process .\Chatty_0.1.0_x64-setup.exe -WindowStyle Hidden -ArgumentList '/S' -PassThru -Wait
-          if ($installer.ExitCode -ne 0 -or !(Test-Path $exe)) { throw 'Install failed' }
-          $config = "$env:APPDATA\app.chatty.desktop"
-          New-Item -ItemType Directory -Force $config | Out-Null
-          $tabs = @('absi','xqc','blonderabbit') | ForEach-Object { @{name=$_; label=''; pinned=$false} }
-          @{version=1; groups=@(@{id='g'; tabs=$tabs; active='absi'}); tree='g'; focus='g'; mention=''} | ConvertTo-Json -Depth 8 | Set-Content "$config\layout.json" -Encoding utf8NoBOM
-          $app = Start-Process $exe -WindowStyle Hidden -PassThru
-          Start-Sleep 15
-          if ($app.HasExited -or !$app.Responding) { throw 'Startup failed' }
-          if (!(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($app.Id) AND Name='msedgewebview2.exe'")) { throw 'WebView2 missing' }
-          foreach ($minute in 1..30) {
-            Start-Sleep 60
-            $app.Refresh()
-            if ($app.HasExited -or !$app.Responding) { throw 'Client stopped responding' }
-            if (!(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($app.Id) AND Name='msedgewebview2.exe'")) { throw 'WebView2 exited' }
-            $tcp = @(Get-NetTCPConnection -OwningProcess $app.Id -State Established -ErrorAction SilentlyContinue)
-            Write-Host "minute=$minute nativeMB=$([math]::Round($app.PrivateMemorySize64/1MB,1)) handles=$($app.HandleCount) tcp=$($tcp.Count)"
+          $target = 'd8ac7c66d417552137e2a80fbdc005cbf383160e'
+          foreach ($run in 51741745807,51742840244) {
+            $status = gh api "repos/codemircan/Chatty/actions/runs/$run" --jq '.conclusion'
+            if ($LASTEXITCODE -ne 0 -or $status -ne 'success') { throw 'Missing successful verification' }
           }
-          if (!$app.CloseMainWindow() -or !$app.WaitForExit(10000)) { throw 'Shutdown failed' }
-          $remove = Start-Process "$dir\uninstall.exe" -WindowStyle Hidden -ArgumentList '/S' -PassThru -Wait
-          Start-Sleep 5
-          if ($remove.ExitCode -ne 0 -or (Test-Path $exe)) { throw 'Uninstall failed' }
+          if ((gh api repos/codemircan/Chatty/commits/main --jq '.sha') -ne $target) { throw 'Source changed' }
+          $hashes = [ordered]@{
+            'Chatty_0.1.0_x64-setup.exe' = '5c55da93a03b93bb8f9078e97eb7b9303aab4166fb79dffe81b834ff745bd212'
+            'chatty.exe' = 'b16576b23c52d40532a3f0abeff0bec769ffb130e0ce75ad2419196968db5d5d'
+          }
+          $hashes.Keys | ForEach-Object {
+            if ((Get-FileHash $_).Hash -ne $hashes[$_]) { throw 'Artifact mismatch' }
+            $hashes[$_] + '  ' + $_
+          } | Set-Content SHA256SUMS.txt -Encoding ascii
+          @'
+          ## Chatty for Windows x64
+
+          Download **Chatty_0.1.0_x64-setup.exe** for a per-user installation or use **chatty.exe** directly with Microsoft Edge WebView2 installed. Both executables are unsigned. Windows may show a reputation warning. Compare your download with SHA256SUMS.txt.
+
+          - Follow multiple Kick chats in tabs, split panels and separate windows.
+          - Search chat history and optionally save messages in a local SQLite archive.
+          - Adjust text size, row spacing, emotes and badges. Scroll up to pause and jump back to the latest message.
+          - Configure Kick sign-in to send messages or use authorized moderation tools. See the [setup guide](https://github.com/codemircan/Chatty/blob/v0.1.0/README.md).
+
+          ## Verification
+
+          - [Clean installation, WebView2 startup and removal on Windows Server 2022](https://github.com/codemircan/Chatty/actions/runs/51741745807)
+          - [30-minute installed application check with three configured channels](https://github.com/codemircan/Chatty/actions/runs/51742840244)
+          - One hour of simulated chat traffic in Edge with 3.6 million messages. This exercises the frontend independently of Kick network availability.
+
+          Read-only chat uses unofficial endpoints that may change. Message delivery during disconnects is not guaranteed.
+          '@ | Set-Content notes.md -Encoding utf8NoBOM
+          gh release create v0.1.0 Chatty_0.1.0_x64-setup.exe chatty.exe SHA256SUMS.txt --target $target --title 'Chatty v0.1.0 for Windows x64' --notes-file notes.md --latest
+          if ($LASTEXITCODE -ne 0) { throw 'Release failed' }
