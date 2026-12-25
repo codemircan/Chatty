@@ -1,43 +1,20 @@
-name: Verify Windows package
+name: Exercise installed Windows client
 on:
   push:
     branches: [release/windows-0.1.0]
 permissions:
   contents: read
+  actions: read
 jobs:
-  build:
-    runs-on: windows-2022
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-      - run: npm install --global pnpm@11.25.0
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm tauri build
-      - run: node tests/package.mjs
-      - shell: pwsh
-        run: |
-          mkdir out
-          Copy-Item src-tauri/target/release/bundle/nsis/Chatty_0.1.0_x64-setup.exe out
-          Copy-Item src-tauri/target/release/chatty.exe out
-          Set-Location out
-          Get-ChildItem *.exe | ForEach-Object { (Get-FileHash $_).Hash.ToLowerInvariant() + '  ' + $_.Name } | Set-Content SHA256SUMS.txt -Encoding ascii
-      - uses: actions/upload-artifact@v4
-        with:
-          name: windows-x64
-          path: out/
   verify:
-    needs: build
     runs-on: windows-2022
-    timeout-minutes: 10
+    timeout-minutes: 40
     steps:
       - uses: actions/download-artifact@v4
         with:
           name: windows-x64
+          github-token: ${{ github.token }}
+          run-id: 51741745807
       - shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -46,10 +23,22 @@ jobs:
           if ((Test-Path $dir) -or (Test-Path "$env:APPDATA\app.chatty.desktop")) { throw 'Not clean' }
           $installer = Start-Process .\Chatty_0.1.0_x64-setup.exe -WindowStyle Hidden -ArgumentList '/S' -PassThru -Wait
           if ($installer.ExitCode -ne 0 -or !(Test-Path $exe)) { throw 'Install failed' }
+          $config = "$env:APPDATA\app.chatty.desktop"
+          New-Item -ItemType Directory -Force $config | Out-Null
+          $tabs = @('absi','xqc','blonderabbit') | ForEach-Object { @{name=$_; label=''; pinned=$false} }
+          @{version=1; groups=@(@{id='g'; tabs=$tabs; active='absi'}); tree='g'; focus='g'; mention=''} | ConvertTo-Json -Depth 8 | Set-Content "$config\layout.json" -Encoding utf8NoBOM
           $app = Start-Process $exe -WindowStyle Hidden -PassThru
           Start-Sleep 15
           if ($app.HasExited -or !$app.Responding) { throw 'Startup failed' }
           if (!(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($app.Id) AND Name='msedgewebview2.exe'")) { throw 'WebView2 missing' }
+          foreach ($minute in 1..30) {
+            Start-Sleep 60
+            $app.Refresh()
+            if ($app.HasExited -or !$app.Responding) { throw 'Client stopped responding' }
+            if (!(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($app.Id) AND Name='msedgewebview2.exe'")) { throw 'WebView2 exited' }
+            $tcp = @(Get-NetTCPConnection -OwningProcess $app.Id -State Established -ErrorAction SilentlyContinue)
+            Write-Host "minute=$minute nativeMB=$([math]::Round($app.PrivateMemorySize64/1MB,1)) handles=$($app.HandleCount) tcp=$($tcp.Count)"
+          }
           if (!$app.CloseMainWindow() -or !$app.WaitForExit(10000)) { throw 'Shutdown failed' }
           $remove = Start-Process "$dir\uninstall.exe" -WindowStyle Hidden -ArgumentList '/S' -PassThru -Wait
           Start-Sleep 5
