@@ -1,3 +1,5 @@
+import { ArchiveIndicator, Library, surface, display } from "./library";
+import { preset, type Layout } from "./dock";
 import { Drawer, setPanel, panel, activeOverlay, forgetTools } from "./studio";
 import { Account, Composer, username, accountOpen } from "./account";
 import { VisualMessage, VisualSettings, type VisualLine } from "./visuals";
@@ -99,7 +101,47 @@ function History(props: { name: string; lines: Line[] }) {
     </div>
   );
 }
+function applyBatch(prev: Line[], lines: Line[]) {
+  const removed = new Set(lines.filter((l) => l.is_deleted).map((l) => l.id));
+  const result = prev.concat(lines.filter((l) => !l.is_deleted)).slice(-1000);
+  return removed.size
+    ? result.map((l) => (removed.has(l.id) ? { ...l, is_deleted: true } : l))
+    : result;
+}
+function Detached(p: { name: string }) {
+  const [rows, setRows] = createSignal<Line[]>([]),
+    [status, setStatus] = createSignal("connecting");
+  const updates = new Channel<{ status: string; lines: Line[] }>();
+  updates.onmessage = ({ status, lines }) => {
+    if (status === "snapshot") {
+      setRows(lines);
+      return;
+    }
+    setStatus(status);
+    if (lines.length) setRows((prev) => applyBatch(prev, lines));
+  };
+  onMount(() => {
+    void invoke("attach_chat", { name: p.name, updates }).catch(() =>
+      setStatus("windowError"),
+    );
+  });
+  return (
+    <main class="detached">
+      <header>
+        <b>#{p.name}</b>
+        <span>{t(status())}</span>
+      </header>
+      <History name={p.name} lines={rows()} />
+      <Drawer
+        lines={() => rows()}
+        patch={(_, fn) => setRows((old) => old.map(fn))}
+      />
+    </main>
+  );
+}
 export default function App() {
+  const detached = new URLSearchParams(location.search).get("chat");
+  if (detached) return <Detached name={detached} />;
   const [tabs, setTabs] = createSignal<Record<string, Line[]>>({});
 
   const [busy, loading] = createSignal(false);
@@ -115,6 +157,10 @@ export default function App() {
     change("connecting");
     updates.onmessage = ({ status, lines }) => {
       if (streams.get(name) !== updates) return;
+      if (status === "snapshot") {
+        setTabs((prev) => ({ ...prev, [name]: lines }));
+        return;
+      }
       if (status !== currentStatus(name)) change(status);
       if (lines.length) {
         const removed = new Set(
@@ -124,11 +170,7 @@ export default function App() {
         const visible = fresh.filter((l) => !l.filtered && !removed.has(l.id));
         if (visible.length) notify(name, visible);
         setTabs((prev) => {
-          let rows = prev[name].concat(fresh).slice(-1000);
-          if (removed.size)
-            rows = rows.map((l) =>
-              removed.has(l.id) ? { ...l, is_deleted: true } : l,
-            );
+          const rows = applyBatch(prev[name], lines);
           return { ...prev, [name]: rows };
         });
       }
@@ -422,7 +464,59 @@ export default function App() {
       document.querySelector<HTMLInputElement>(".modal input")?.select(),
     );
   }
+  async function applyLayout(value: string | Layout) {
+    if (busy()) return;
+    const next = typeof value === "string" ? preset(d, value) : value;
+    const needed = new Set(
+      next.groups.flatMap((g) => g.tabs.map((t) => t.name)),
+    );
+    loading(true);
+    try {
+      for (const name of [...streams.keys()]) {
+        if (!needed.has(name)) {
+          streams.delete(name);
+          forgetTools(name);
+          setTabs((prev) => {
+            const result = { ...prev };
+            delete result[name];
+            return result;
+          });
+          await invoke("forget", { name });
+        }
+      }
+      batch(() => {
+        Object.assign(d, next);
+        setMenu();
+        fail("");
+      });
+      for (const n of needed)
+        if (!streams.has(n))
+          try {
+            await fetchRoom(n);
+          } catch (e) {
+            report(e);
+          }
+    } catch (e) {
+      report(e);
+    } finally {
+      loading(false);
+    }
+  }
+  function matchesMention(l: Line) {
+    const who = (d.mention || username()).toLowerCase();
+    if (!who || l.is_deleted || l.filtered) return false;
+    return (
+      l.content
+        .toLowerCase()
+        .match(/@[a-z0-9_-]+/g)
+        ?.includes("@" + who) ?? false
+    );
+  }
   function shortcuts(e: KeyboardEvent) {
+    if (surface()) {
+      if (e.key === "Escape") display("");
+      return;
+    }
     if (e.key === "Escape") {
       setDialog("");
       setMenu();
@@ -434,7 +528,8 @@ export default function App() {
       i = g.tabs.findIndex((t) => t.name === g.active),
       t = g.tabs[i],
       k = e.key.toLowerCase();
-    if (k === "t" && e.shiftKey) {
+    if (k === "f") display("messages");
+    else if (k === "t" && e.shiftKey) {
       const b = closed.pop();
       if (b) void open(b.name, g, b);
     } else if (k === "t") activate(g, "");
@@ -489,6 +584,20 @@ export default function App() {
           <i />
           {t("brand")}
         </strong>
+        <div class="utilities">
+          <For each={["messages", "archive", "layouts"]}>
+            {(key, i) => (
+              <button
+                disabled={busy()}
+                aria-label={t(key)}
+                title={t(key)}
+                onClick={() => display(key)}
+              >
+                {["⌕", "▤", "◫"][i()]}
+              </button>
+            )}
+          </For>
+        </div>
         <button class="finder" onClick={() => openDialog("search")}>
           {t("search")} <kbd>Ctrl K</kbd>
         </button>
@@ -654,7 +763,23 @@ export default function App() {
                               {activeOverlay(name) ? "● " : ""}☷
                             </button>
                           </header>
-                          <History name={name} lines={tabs()[name] ?? []} />
+                          <Show when={g.mentionsOnly}>
+                            <button
+                              class="mentionBar"
+                              onClick={() => openDialog("mention")}
+                            >
+                              {t("mentionsPanel")} ·{" "}
+                              {d.mention || username() || t("mention")}
+                            </button>
+                          </Show>
+                          <History
+                            name={name}
+                            lines={
+                              g.mentionsOnly
+                                ? (tabs()[name] ?? []).filter(matchesMention)
+                                : (tabs()[name] ?? [])
+                            }
+                          />
                           <Composer name={name} />
                         </>
                       )}
@@ -705,7 +830,15 @@ export default function App() {
           )
         }
       />
+      <Show when={surface()}>
+        <Library
+          channel={focused()?.active ?? ""}
+          layout={d}
+          apply={applyLayout}
+        />
+      </Show>
       <footer>
+        <ArchiveIndicator />
         {username() || t("mode")}{" "}
         <Show when={focused()?.active}>
           {" "}
@@ -736,6 +869,14 @@ export default function App() {
             </button>
             <button onClick={() => split(m.g, m.t, "bottom")}>
               {t("below")}
+            </button>
+            <button
+              onClick={() => {
+                setMenu();
+                void invoke("popout", { name: m.t.name }).catch(report);
+              }}
+            >
+              {t("popout")}
             </button>
             <button onClick={() => remove(m.g, m.t)}>{t("close")}</button>
             <Show when={d.groups.length > 1}>

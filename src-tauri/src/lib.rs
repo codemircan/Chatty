@@ -1,3 +1,6 @@
+mod archive;
+mod windows;
+use tauri::Manager;
 mod auth;
 mod emotes;
 mod live;
@@ -56,6 +59,7 @@ struct Buffer(
     Option<tokio::sync::oneshot::Sender<()>>,
     emotes::Catalog,
     studio::Tools,
+    windows::Views,
 );
 impl Buffer {
     fn add(&mut self, line: Line) {
@@ -69,6 +73,7 @@ impl Buffer {
     }
 }
 struct State {
+    archive: archive::Archive,
     client: Client,
     rooms: std::sync::Arc<Mutex<HashMap<String, Buffer>>>,
 }
@@ -152,6 +157,7 @@ async fn catalog(name: String, state: tauri::State<'_, State>) -> Result<Vec<Lin
     for line in &mut buffer.0 {
         buffer.3.decorate(line)
     }
+    buffer.refresh_extra();
     Ok(buffer
         .0
         .iter()
@@ -162,7 +168,12 @@ async fn catalog(name: String, state: tauri::State<'_, State>) -> Result<Vec<Lin
 #[tauri::command]
 fn forget(name: String, state: tauri::State<State>) {
     if let Ok(mut rooms) = state.rooms.lock() {
-        rooms.remove(&name);
+        if let Some(b) = rooms.get_mut(&name) {
+            b.5.primary = None;
+            if b.5.empty() {
+                rooms.remove(&name);
+            }
+        }
     }
 }
 #[tauri::command]
@@ -183,10 +194,19 @@ fn start_stream(
         let mut rooms = state.rooms.lock().map_err(|_| "network")?;
         let b = rooms.get_mut(&name).ok_or("missing")?;
         let c = b.1.as_ref().ok_or("missing")?;
+        b.5.primary = Some(updates);
+        if b.2.is_some() {
+            b.5.publish(&live::Update {
+                status: b.5.status.unwrap_or("connecting"),
+                lines: vec![],
+            });
+            return Ok(());
+        }
         b.2 = Some(cancel);
         (c.id, c.chatroom.id)
     };
     let client = state.client.clone();
+    let archive = state.archive.clone();
     let rooms = state.rooms.clone();
     tauri::async_runtime::spawn(async move {
         let run = async {
@@ -194,13 +214,13 @@ fn start_stream(
             loop {
                 let result = live::session(&client, channel, room, |mut update| {
                     delay = 2;
+                    let Ok(mut all) = rooms.lock() else {
+                        return false;
+                    };
+                    let Some(b) = all.get_mut(&name) else {
+                        return false;
+                    };
                     if !update.lines.is_empty() {
-                        let Ok(mut all) = rooms.lock() else {
-                            return false;
-                        };
-                        let Some(b) = all.get_mut(&name) else {
-                            return false;
-                        };
                         update.lines.retain_mut(|l| {
                             b.3.decorate(l);
                             l.filtered = b.4.hidden(&l.content);
@@ -218,20 +238,23 @@ fn start_stream(
                             return true;
                         }
                     }
-                    updates.send(update).is_ok()
+                    archive.record(&name, &update.lines);
+                    b.5.publish(&update);
+                    true
                 })
                 .await;
                 let Err(code) = result else { break };
                 if code == "blocked" {
                     delay = 60
                 }
-                if updates
-                    .send(live::Update {
+                if let Ok(mut all) = rooms.lock()
+                    && let Some(b) = all.get_mut(&name)
+                {
+                    b.5.publish(&live::Update {
                         status: if code == "network" { "retry" } else { code },
                         lines: vec![],
-                    })
-                    .is_err()
-                {
+                    });
+                } else {
                     break;
                 }
                 tokio::time::sleep(std::time::Duration::from_millis(
@@ -292,15 +315,25 @@ pub fn run() {
     tauri::Builder::default()
         .manage(auth::Auth::default())
         .manage(media::Cache::default())
-        .manage(State {
-            client: Client::builder()
-                .user_agent("Chatty/0.1.0")
-                .timeout(std::time::Duration::from_secs(12))
-                .build()
-                .unwrap(),
-            rooms: Default::default(),
+        .on_window_event(windows::events)
+        .setup(|app| {
+            let file = app.path().app_local_data_dir()?.join("archive.db");
+            app.manage(State {
+                archive: archive::Archive::new(file),
+                client: Client::builder()
+                    .user_agent("Chatty/0.1.0")
+                    .timeout(std::time::Duration::from_secs(12))
+                    .build()
+                    .unwrap(),
+                rooms: Default::default(),
+            });
+            Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            archive::archive_settings,
+            archive::search_messages,
+            windows::popout,
+            windows::attach_chat,
             recent,
             forget,
             watch,
@@ -319,8 +352,13 @@ pub fn run() {
             auth::moderate,
             auth::send_chat
         ])
-        .run(tauri::generate_context!())
-        .expect("Tauri startup failed");
+        .build(tauri::generate_context!())
+        .expect("Tauri startup failed")
+        .run(|app, event| {
+            if matches!(event, tauri::RunEvent::Exit) {
+                app.state::<State>().archive.stop()
+            }
+        });
 }
 #[cfg(test)]
 mod tests {
@@ -374,6 +412,7 @@ mod tests {
 #[ignore]
 async fn live_ipc() {
     let state = State {
+        archive: Default::default(),
         client: Client::builder()
             .user_agent("Chatty/0.1.0")
             .build()
@@ -388,6 +427,7 @@ async fn live_ipc() {
             Default::default(),
             Some(channel),
             None,
+            Default::default(),
             Default::default(),
             Default::default(),
         ),

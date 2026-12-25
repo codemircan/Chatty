@@ -15,7 +15,7 @@ type Result<T> = std::result::Result<T, &'static str>;
 #[derive(Default)]
 pub struct Tools {
     words: String,
-    pattern: Option<regex::Regex>,
+    pub(crate) pattern: Option<regex::Regex>,
     running: Option<(String, watch::Sender<()>)>,
 }
 impl Tools {
@@ -87,6 +87,7 @@ pub fn filter_words(
             ids.push(line.id.clone())
         }
     }
+    b.refresh_all();
     Ok(ids)
 }
 async fn stream(

@@ -13,13 +13,13 @@ Install Rust stable MSVC, Visual Studio C++ Build Tools, Windows SDK, WebView2, 
 - Run the optional network test with `cargo test --manifest-path src-tauri/Cargo.toml --lib kick_history -- --ignored`.
 - Build with `pnpm tauri build --debug --no-bundle`.
 
-Enter a Kick channel name or URL. Chatty loads recent history and starts a read-only Centrifugo subscription. Each distinct channel uses one socket and a 1,000-message memory buffer. Closing the tab cancels the stream. Chat history stays in memory.
+Enter a Kick channel name or URL. Chatty loads recent history and starts a read-only Centrifugo subscription. Each distinct channel uses one socket and a 1,000-message memory buffer. Closing the last view cancels the stream. History stays in memory unless you enable the local archive.
 
 Live chat indicates subscription acknowledgement, not broadcaster status. Connections retry after disconnects. Messages during outages can be missed. Refresh retrieves recent history. Kick's unofficial endpoints may change.
 
 ## Verification
 
-Run pnpm build followed by pnpm exec playwright test for Edge UI tests with simulated Tauri IPC. For live tests, set CHATTY_TEST_CHANNEL to an active channel slug (default blonderabbit) and run cargo test --manifest-path src-tauri/Cargo.toml --lib -- --include-ignored. The live tests require chat activity within 45 seconds.
+Run pnpm build followed by pnpm exec playwright test for Edge UI tests with simulated Tauri IPC. For live tests, set CHATTY_TEST_CHANNEL to an active channel slug (default blonderabbit) and run cargo test --manifest-path src-tauri/Cargo.toml --lib -- --include-ignored --skip native_popout. The live tests require chat activity within 45 seconds.
 
 ## Tabs and panels
 
@@ -77,6 +77,26 @@ To moderate, sign out and sign back in with the optional moderation checkbox sel
 
 Open Channel tools next to Refresh. Enter one literal phrase per line and apply the filter. Matching ignores case and applies to substrings in the raw message. This only changes local display and the overlay. It does not modify the channel on Kick.
 
-Choose Start overlay and paste the copied URL into an OBS Browser Source on the same computer. The transparent page displays the most recent 25 unfiltered, undeleted messages as plain text. No account is required. The HTTP and WebSocket server binds only to 127.0.0.1. Anyone with local access and the URL can read the overlay. Stop overlay to invalidate the URL. Starting it again creates a new URL. Closing the last tab for a channel clears its filters and stops its overlay.
+Choose Start overlay and paste the copied URL into an OBS Browser Source on the same computer. The transparent page displays the most recent 25 unfiltered, undeleted messages as plain text. No account is required. The HTTP and WebSocket server binds only to 127.0.0.1. Anyone with local access and the URL can read the overlay. Stop overlay to invalidate the URL. Starting it again creates a new URL. Closing the last view for a channel clears its filters and stops its overlay.
 
 Moderation tests use mock HTTP responses. The local overlay test uses a real loopback socket. Browser tests simulate desktop IPC and check rendering independently of OBS.
+
+## Archive and message search
+
+Open **Message archive** in the toolbar to record new live messages across open channels. Recording is off by default. Chatty creates an unencrypted SQLite file at `%LOCALAPPDATA%\app.chatty.desktop\archive.db` on first enable. SQLite is bundled with the app. No database server is needed.
+
+- Retention defaults to 30 days and accepts 1–3,650 days. Saving a shorter period permanently removes expired rows. Cleanup also runs at startup and hourly while the app runs.
+- Disabling recording keeps existing entries subject to retention. Initial history pages and messages hidden by a filter at arrival are excluded. A deletion observed by the running client removes the matching archived message. Events missed during disconnects cannot be reconciled automatically.
+- Writes use a bounded background queue. If the disk fails or the queue fills, some messages may be missing. The archive indicator checks for errors every 30 seconds.
+
+Press **Ctrl+F** or choose **Search messages**. Select open channels or the archive, enter a literal substring, and optionally specify an exact channel, username and inclusive local dates. Clear the prefilled channel to search across channels. Search ignores case and shows 50 results at a time, newest first. Open-channel results are limited to the current in-memory buffers.
+
+## Separate windows and layouts
+
+Choose **Open in new window** from a tab menu to open an independent chat view. Move it to another monitor using Windows. Up to eight secondary views per channel share the same stream and buffer. Closing a tab leaves its secondary windows running. Closing the main window exits the application. Secondary windows are temporary and do not include a message composer.
+
+Choose **Layouts** in the toolbar. Viewer merges tabs. Moderator adds a mentions panel for the selected chat. Broadcaster adds a second chat slot below the mentions panel. Use the @ button to choose a mention name. Presets do not grant account permissions.
+
+Enter a name in Layouts to save the current workspace in local WebView storage. Select a saved name to restore its channels, tab groups and panel sizes. This replaces the current workspace and can close channels. Layouts contain no chat messages.
+
+For the Windows native window test, run `pnpm build` then `node tests/native.mjs`. It starts a temporary Vite preview on port 1420 and verifies that a hidden WebView2 window attaches to a synthetic Rust channel.

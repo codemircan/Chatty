@@ -17,6 +17,43 @@ test.beforeEach(async ({ page }) => {
             return "message-id";
           }
           const mock = window as any;
+          const payload = args as any;
+          if (cmd === "archive_settings") {
+            if (payload.change) mock.preferences = payload.change;
+            return mock.preferences ?? { enabled: false, days: 30 };
+          }
+          if (cmd === "search_messages") {
+            mock.query = payload.query;
+            return Array.from(
+              { length: payload.query.offset ? 1 : 51 },
+              (_, i) => ({
+                channel: "one",
+                id: String(i),
+                user: "Alice",
+                text: "match " + (payload.query.offset + i),
+                time: 1737800000000,
+              }),
+            );
+          }
+          if (cmd === "popout") {
+            mock.windowName = payload.name;
+            return;
+          }
+          if (cmd === "attach_chat") {
+            mock.extra = payload.updates.onmessage;
+            mock.extra({
+              status: "snapshot",
+              lines: [
+                {
+                  id: "first",
+                  sender: { username: "Alice" },
+                  content: "shared history",
+                  created_at: "2026-12-24T01:02:03Z",
+                },
+              ],
+            });
+            return;
+          }
           if (cmd === "tools") return [mock.words ?? "", mock.url ?? null];
           if (cmd === "channel_role") return mock.role ?? "viewer";
           if (cmd === "filter_words") {
@@ -521,4 +558,95 @@ test("OBS document renders text safely on a transparent background", async ({
     "background-color",
     "rgba(0, 0, 0, 0)",
   );
+});
+
+test("opt-in settings, retention validation and message search paging", async ({
+  page: p,
+}) => {
+  await enter(p, "one");
+  await btn(p, "Message archive").click();
+  await expect(p.getByLabel("Archive new messages")).not.toBeChecked();
+  await p.getByLabel("Archive new messages").check();
+  const days = p.getByRole("spinbutton");
+  await days.fill("0");
+  await expect(btn(p, "Save")).toBeDisabled();
+  await days.fill("14");
+  await btn(p, "Save").click();
+  await expect(btn(p, "Recording chat")).toBeVisible();
+  await p.keyboard.press("Escape");
+  await btn(p, "Message archive").click();
+  await expect(days).toHaveValue("14");
+  await p.keyboard.press("Escape");
+  await p.keyboard.press("Control+f");
+  await p.getByLabel("Search in", { exact: true }).selectOption("archive");
+  await p.getByLabel("Message contains").fill("match");
+  await p.getByLabel("Username (optional)").fill("Alice");
+  await p.getByLabel("From", { exact: true }).fill("2025-01-01");
+  await p.getByLabel("Through", { exact: true }).fill("2025-01-31");
+  await btn(p, "Search").click();
+  await expect(p.locator(".hits>div")).toHaveCount(50);
+  expect(await p.evaluate(() => (window as any).query)).toMatchObject({
+    user: "Alice",
+    text: "match",
+    channel: "one",
+    offset: 0,
+    archive: true,
+  });
+  await btn(p, "Older").click();
+  await expect(p.locator(".hits")).toContainText("match 50");
+  await expect(btn(p, "Older")).toBeDisabled();
+});
+test("role presets, named layout and restore", async ({ page: p }) => {
+  await enter(p, "one");
+  await btn(p, "New channel").click();
+  await enter(p, "two");
+  await btn(p, "Layouts").click();
+  await btn(p, "Moderator").click();
+  await expect(p.locator("section")).toHaveCount(2);
+  await expect(p.locator(".mentionBar")).toBeVisible();
+  await btn(p, "Layouts").click();
+  await btn(p, "Broadcaster").click();
+  await expect(p.locator("section")).toHaveCount(3);
+  await btn(p, "Layouts").click();
+  await p.getByLabel("Layout name").fill("My stream");
+  await btn(p, "Save").click();
+  await btn(p, "Viewer").click();
+  await expect(p.locator("section")).toHaveCount(1);
+  await p.reload();
+  await btn(p, "Layouts").click();
+  await btn(p, "My stream").click();
+  await expect(p.locator("section")).toHaveCount(3);
+  expect(await p.evaluate(() => (window as any).watches)).toBe(2);
+});
+test("popout attaches to existing chat without a new watch", async ({
+  page: p,
+}) => {
+  await enter(p, "one");
+  await btn(p, "Tab actions").click();
+  await btn(p, "Open in new window").click();
+  expect(await p.evaluate(() => (window as any).windowName)).toBe("one");
+  await p.goto("/?chat=one");
+  await expect(p.locator("article")).toContainText("shared history");
+  expect(await p.evaluate(() => (window as any).watches)).toBeUndefined();
+  await p.evaluate(() =>
+    (window as any).extra({
+      status: "live",
+      lines: [
+        {
+          id: "second",
+          content: "live row",
+          sender: { username: "Bob" },
+          created_at: new Date().toISOString(),
+        },
+      ],
+    }),
+  );
+  await expect(p.locator("article")).toHaveCount(2);
+  await p.evaluate(() =>
+    (window as any).extra({
+      status: "live",
+      lines: [{ id: "second", is_deleted: true }],
+    }),
+  );
+  await expect(p.getByText("Message deleted")).toBeVisible();
 });

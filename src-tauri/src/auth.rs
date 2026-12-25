@@ -794,7 +794,11 @@ pub async fn moderate(
         && let Ok(mut rooms) = state.rooms.lock()
         && let Some(b) = rooms.get_mut(&name)
     {
-        b.deleted(&request.message)
+        b.deleted(&request.message);
+        b.refresh_all();
+        if let Some(m) = b.0.iter().find(|l| l.id == request.message) {
+            state.archive.record(&name, std::slice::from_ref(m));
+        }
     }
     Ok(())
 }

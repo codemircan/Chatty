@@ -1,5 +1,10 @@
 export type Tab = { name: string; label: string; pinned: boolean };
-export type Group = { id: string; tabs: Tab[]; active: string };
+export type Group = {
+  mentionsOnly?: boolean;
+  id: string;
+  tabs: Tab[];
+  active: string;
+};
 export type Tree =
   string | { axis: "x" | "y"; ratio: number; a: Tree; b: Tree };
 export type Layout = {
@@ -114,4 +119,36 @@ export function geometry(root: Tree) {
   }
   layout(root, 0, 0, 100, 100);
   return { boxes, bars };
+}
+
+export function preset(d: Layout, mode: string): Layout {
+  const tabs = [
+    ...new Map(
+      d.groups.flatMap((g) => g.tabs).map((t) => [t.name, { ...t }]),
+    ).values(),
+  ];
+  tabs.sort((a, b) => Number(b.pinned) - Number(a.pinned));
+  const main = group(tabs);
+  main.active = d.groups.find((g) => g.id === d.focus)?.active || main.active;
+  const result: Layout = {
+    version: 1,
+    mention: d.mention,
+    focus: main.id,
+    tree: main.id,
+    groups: [main],
+  };
+  if (mode === "readerLayout") return result;
+  const selected = tabs.find((t) => t.name === main.active);
+  const mentions = group(selected ? [{ ...selected }] : []);
+  mentions.mentionsOnly = true;
+  result.groups.push(mentions);
+  let side: Tree = mentions.id;
+  if (mode === "hostLayout") {
+    const other = tabs.find((t) => t !== selected);
+    const guest = group(other ? [{ ...other }] : []);
+    result.groups.push(guest);
+    side = { axis: "y", ratio: 0.5, a: mentions.id, b: guest.id };
+  }
+  result.tree = { axis: "x", ratio: 0.61, a: main.id, b: side };
+  return result;
 }

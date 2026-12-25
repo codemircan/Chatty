@@ -617,3 +617,171 @@ bdi {
   margin: 0;
   padding: 0;
 }
+.utilities {
+  display: flex;
+  gap: 2px;
+}
+.top .utilities button {
+  font-size: 21px;
+  line-height: 1.2;
+  padding: 5px 8px;
+  color: #c7cfd9;
+}
+.top .utilities button:hover {
+  color: #67f596;
+}
+.library {
+  width: min(540px, 94vw);
+  margin: auto;
+  max-height: 93vh;
+  overflow: auto;
+}
+.library .libhead,
+.library .toggle,
+.presets {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  justify-content: space-between;
+}
+.library h2 {
+  margin: 0;
+  font-weight: 650;
+  font-size: 19px;
+}
+.library p,
+.library label {
+  font-size: 14px;
+  color: #c2c9d0;
+  text-align: left;
+  margin: 12px 0;
+}
+.library input,
+.library select {
+  width: 100%;
+  padding: 9px;
+  background: #111418;
+  border: 1px solid #45494f;
+  border-radius: 6px;
+  min-width: 0;
+  color: #eef1f5;
+}
+.library .toggle {
+  justify-content: flex-start;
+}
+.library input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  accent-color: #67f596;
+}
+.library .filters {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 9px;
+  width: 100%;
+  padding: 12px 0 0;
+  text-align: left;
+}
+.filters button {
+  grid-column: 1/-1;
+  margin: 0;
+  padding: 9px;
+}
+.library .filters label {
+  margin: 0;
+}
+.hits {
+  max-height: 35vh;
+  overflow: auto;
+}
+.hits > div,
+.saved {
+  border-top: 1px solid #41464c;
+  padding: 8px 2px;
+  overflow-wrap: anywhere;
+}
+.hits b,
+.recording,
+.mentionBar {
+  color: #85efb3;
+}
+.recording {
+  padding: 0 10px 0 0;
+}
+.mentionBar {
+  padding: 5px;
+  font-size: 13px;
+}
+.presets button {
+  flex: 1;
+  background: #14171c;
+  font-size: 14px;
+  padding: 8px;
+}
+.presets button:hover {
+  background: #293139;
+}
+.plan {
+  display: grid;
+  grid-template-columns: 3fr 2fr;
+  gap: 3px;
+  height: 50px;
+  margin: 4px 0 8px;
+}
+.plan i {
+  height: 100%;
+  width: 100%;
+  border-radius: 4px;
+  background: #35414b;
+}
+.plan i:after {
+  display: none;
+}
+.plan i:first-child {
+  grid-row: span 2;
+  background: #427d63;
+}
+.plan.readerLayout {
+  grid-template-columns: 1fr;
+}
+.readerLayout i:not(:first-child),
+.modLayout i:last-child {
+  display: none;
+}
+.modLayout i {
+  grid-row: span 2;
+}
+.popup {
+  max-height: 95vh;
+  overflow: auto;
+}
+.detached header {
+  display: flex;
+  gap: 12px;
+  padding: 14px;
+}
+.detached header b {
+  color: #8be2b6;
+}
+@media (max-width: 660px) {
+  .top strong,
+  .top kbd {
+    display: none;
+  }
+  .top {
+    gap: 1px;
+    padding: 0 4px;
+  }
+  .top button {
+    padding: 4px;
+  }
+  .top .finder {
+    font-size: 12px;
+  }
+  .top button.account {
+    max-width: 72px;
+  }
+  .presets {
+    flex-wrap: wrap;
+  }
+}

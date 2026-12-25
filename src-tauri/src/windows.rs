@@ -1,0 +1,217 @@
+use super::*;
+use tauri::{Manager, WebviewUrl, WebviewWindowBuilder, ipc::Channel as Sink};
+#[derive(Default)]
+pub struct Views {
+    pub primary: Option<Sink<live::Update>>,
+    pub extra: HashMap<String, Option<Sink<live::Update>>>,
+    pub status: Option<&'static str>,
+}
+impl Views {
+    pub fn publish(&mut self, u: &live::Update) {
+        self.status = Some(u.status);
+        if let Some(listener) = &self.primary {
+            let _ = listener.send(u.clone());
+        }
+        for listener in self.extra.values().flatten() {
+            let _ = listener.send(u.clone());
+        }
+    }
+    pub fn empty(&self) -> bool {
+        self.primary.is_none() && self.extra.is_empty()
+    }
+}
+impl Buffer {
+    pub fn refresh_all(&self) {
+        if let Some(listener) = &self.5.primary {
+            let _ = listener.send(live::Update {
+                status: "snapshot",
+                lines: self.0.iter().cloned().collect(),
+            });
+        }
+        self.refresh_extra();
+    }
+    pub fn refresh_extra(&self) {
+        for listener in self.5.extra.values().flatten() {
+            let _ = listener.send(live::Update {
+                status: "snapshot",
+                lines: self.0.iter().cloned().collect(),
+            });
+        }
+    }
+}
+pub fn release(state: &State, label: &str) {
+    if let Ok(mut rooms) = state.rooms.lock() {
+        rooms.retain(|_, b| b.5.extra.remove(label).is_none() || !b.5.empty());
+    }
+}
+#[tauri::command]
+pub async fn popout(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, State>,
+    name: String,
+) -> Result<(), &'static str> {
+    let name = slug(&name)?;
+    let label = format!("chat-{}", uuid::Uuid::new_v4());
+    {
+        let mut rooms = state.rooms.lock().map_err(|_| "windowError")?;
+        let b = rooms.get_mut(&name).ok_or("missing")?;
+        if b.5.extra.len() >= 8 {
+            return Err("windowLimit");
+        }
+        b.5.extra.insert(label.clone(), None);
+    }
+    let view = WebviewWindowBuilder::new(
+        &app,
+        &label,
+        WebviewUrl::App(format!("index.html?chat={name}").into()),
+    )
+    .visible(!cfg!(test))
+    .title(format!("Chatty · {name}"))
+    .inner_size(440., 680.)
+    .min_inner_size(290., 250.)
+    .disable_drag_drop_handler()
+    .build();
+    if view.is_err() {
+        release(&state, &label);
+        return Err("windowError");
+    }
+    Ok(())
+}
+#[tauri::command]
+pub fn attach_chat(
+    window: tauri::Window,
+    state: tauri::State<State>,
+    name: String,
+    updates: Sink<live::Update>,
+) -> Result<(), &'static str> {
+    let mut rooms = state.rooms.lock().map_err(|_| "windowError")?;
+    let b = rooms.get_mut(&name).ok_or("missing")?;
+    let slot = b.5.extra.get_mut(window.label()).ok_or("windowError")?;
+    updates
+        .send(live::Update {
+            status: "snapshot",
+            lines: b.0.iter().cloned().collect(),
+        })
+        .map_err(|_| "windowError")?;
+    updates
+        .send(live::Update {
+            status: b.5.status.unwrap_or("connecting"),
+            lines: vec![],
+        })
+        .map_err(|_| "windowError")?;
+    *slot = Some(updates);
+    Ok(())
+}
+pub fn events(window: &tauri::Window, event: &tauri::WindowEvent) {
+    if matches!(event, tauri::WindowEvent::Destroyed) {
+        if window.label() == "main" {
+            window.app_handle().exit(0)
+        } else {
+            release(&window.state::<State>(), window.label())
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[tokio::test]
+    async fn shared_stream_lifetime() {
+        let state = State {
+            rooms: Default::default(),
+            archive: Default::default(),
+            client: Client::new(),
+        };
+        let mut b = Buffer::default();
+        b.1 = Some(Channel {
+            user_id: 1,
+            livestream: None,
+            id: 1,
+            chatroom: Room { id: 1 },
+        });
+        let (cancel, mut stop) = tokio::sync::oneshot::channel();
+        b.2 = Some(cancel);
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        b.5.extra.insert(
+            "chat-a".into(),
+            Some(Sink::new(move |body| {
+                tx.send(body).unwrap();
+                Ok(())
+            })),
+        );
+        state.rooms.lock().unwrap().insert("one".into(), b);
+        start_stream("one".into(), Sink::new(|_| Ok(())), &state).unwrap();
+        assert!(matches!(
+            stop.try_recv(),
+            Err(tokio::sync::oneshot::error::TryRecvError::Empty)
+        ));
+        assert!(rx.try_recv().is_ok());
+        {
+            let mut all = state.rooms.lock().unwrap();
+            let room = all.get_mut("one").unwrap();
+            room.5.primary = None;
+            assert!(!room.5.empty());
+            room.5.publish(&live::Update {
+                status: "live",
+                lines: vec![],
+            });
+        }
+        assert!(rx.try_recv().is_ok());
+        release(&state, "chat-a");
+        assert!(state.rooms.lock().unwrap().is_empty());
+        assert!(stop.await.is_err())
+    }
+}
+
+#[cfg(all(test, target_os = "windows"))]
+#[test]
+#[ignore = "requires the local Vite preview on port 1420 and WebView2"]
+fn native_popout() {
+    let mut ctx = tauri::generate_context!();
+    ctx.config_mut().app.windows.clear();
+    let state = State {
+        rooms: Default::default(),
+        archive: Default::default(),
+        client: Client::new(),
+    };
+    state
+        .rooms
+        .lock()
+        .unwrap()
+        .insert("sample".into(), Buffer::default());
+    let app = tauri::Builder::default()
+        .any_thread()
+        .manage(state)
+        .invoke_handler(tauri::generate_handler![attach_chat])
+        .setup(|a| {
+            let handle = a.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                let state = handle.state::<State>();
+                if popout(handle.clone(), state.clone(), "sample".into())
+                    .await
+                    .is_err()
+                {
+                    handle.exit(2);
+                    return;
+                }
+                for _ in 0..120 {
+                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                    let subscribed = state
+                        .rooms
+                        .lock()
+                        .unwrap()
+                        .get("sample")
+                        .is_some_and(|b| b.5.extra.values().any(Option::is_some));
+                    if subscribed {
+                        handle.exit(0);
+                        return;
+                    }
+                }
+                handle.exit(3)
+            });
+            Ok(())
+        })
+        .build(ctx)
+        .unwrap();
+    assert_eq!(app.run_return(|_, _| {}), 0);
+}

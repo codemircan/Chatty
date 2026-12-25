@@ -5,7 +5,7 @@ use tokio::time::{Duration, Instant, timeout};
 use tokio_tungstenite::{connect_async, tungstenite::Message};
 
 type Result<T> = std::result::Result<T, &'static str>;
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 pub struct Update {
     pub status: &'static str,
     pub lines: Vec<Line>,
