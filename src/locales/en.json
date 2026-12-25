@@ -150,5 +150,15 @@
   "layoutName": "Layout name",
   "presetHint": "Viewer merges all tabs. Moderator adds mentions for the active channel. Broadcaster adds a third panel for another chat. Set your mention name using @.",
   "saveLive": "Archive new messages",
-  "confirmBan": "Permanently ban {user} from this channel?"
+  "confirmBan": "Permanently ban {user} from this channel?",
+  "updatesCheck": "Check for updates",
+  "updatesAvailable": "Update available",
+  "updatesChecking": "Checking…",
+  "updatesCurrent": "Up to date",
+  "updatesInstalling": "Installing…",
+  "updatesRetry": "Check failed · Retry",
+  "updatesFailed": "Update failed · Retry",
+  "updatesLater": "Later",
+  "updatesInstall": "Install and restart",
+  "updatesWarning": "Chatty will verify the download, then close all chat windows and restart. Save any unsent drafts first."
 }

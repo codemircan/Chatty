@@ -1,3 +1,4 @@
+import { Updates } from "./updates";
 import { ArchiveIndicator, Library, surface, display } from "./library";
 import { preset, type Layout } from "./dock";
 import { Drawer, setPanel, panel, activeOverlay, forgetTools } from "./studio";
@@ -908,6 +909,7 @@ export default function App() {
         />
       </Show>
       <footer>
+        <Updates />
         <ArchiveIndicator />
         {username() || t("mode")}{" "}
         <Show when={focused()?.active}>

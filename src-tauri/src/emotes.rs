@@ -289,7 +289,7 @@ mod tests {
     #[ignore]
     async fn provider_assets() {
         let client = Client::builder()
-            .user_agent("Chatty/0.1.0")
+            .user_agent(concat!("Chatty/", env!("CARGO_PKG_VERSION")))
             .build()
             .unwrap();
         let cat = load(&client, 676).await;

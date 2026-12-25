@@ -157,7 +157,7 @@ mod tests {
     #[ignore]
     async fn kick_live() {
         let client = Client::builder()
-            .user_agent("Chatty/0.1.0")
+            .user_agent(concat!("Chatty/", env!("CARGO_PKG_VERSION")))
             .build()
             .unwrap();
         let slug = std::env::var("CHATTY_TEST_CHANNEL").unwrap_or("blonderabbit".into());

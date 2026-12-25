@@ -50,7 +50,7 @@ impl Default for Cache {
     fn default() -> Self {
         Self {
             client: Client::builder()
-                .user_agent("Chatty/0.1.0")
+                .user_agent(concat!("Chatty/", env!("CARGO_PKG_VERSION")))
                 .redirect(reqwest::redirect::Policy::none())
                 .timeout(Duration::from_secs(10))
                 .build()

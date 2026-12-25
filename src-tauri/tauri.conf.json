@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Chatty",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "identifier": "app.chatty.desktop",
   "build": {
     "beforeDevCommand": "pnpm dev",
@@ -34,5 +34,17 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ]
+  },
+  "plugins": {
+    "updater": {
+      "requireSignedVersion": true,
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDI3MDMxRTUyN0QyQ0Q2RDEKUldUUjFpeDlVaDRESjVyeENEYnp3cGk2TEVXRW8vMEx0ai9nN29PZlRheXZTSFc0eXFZZjRBSFYK",
+      "endpoints": [
+        "https://github.com/codemircan/Chatty/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
+    }
   }
 }

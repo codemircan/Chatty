@@ -1,4 +1,5 @@
 mod archive;
+mod updates;
 mod windows;
 use tauri::Manager;
 mod auth;
@@ -327,6 +328,8 @@ async fn cosmetics(ids: Vec<u64>, state: tauri::State<'_, State>) -> Result<serd
 }
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(updates::Pending::default())
         .manage(auth::Auth::default())
         .manage(media::Cache::default())
         .on_window_event(windows::events)
@@ -335,7 +338,7 @@ pub fn run() {
             app.manage(State {
                 archive: archive::Archive::new(file),
                 client: Client::builder()
-                    .user_agent("Chatty/0.1.0")
+                    .user_agent(concat!("Chatty/", env!("CARGO_PKG_VERSION")))
                     .timeout(std::time::Duration::from_secs(12))
                     .build()
                     .unwrap(),
@@ -344,6 +347,8 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            updates::check_update,
+            updates::install_update,
             archive::archive_settings,
             archive::search_messages,
             windows::popout,
@@ -420,7 +425,7 @@ mod tests {
         assert!(
             !fetch(
                 &Client::builder()
-                    .user_agent("Chatty/0.1.0")
+                    .user_agent(concat!("Chatty/", env!("CARGO_PKG_VERSION")))
                     .build()
                     .unwrap(),
                 "xqc"
@@ -439,7 +444,7 @@ async fn live_ipc() {
     let state = State {
         archive: Default::default(),
         client: Client::builder()
-            .user_agent("Chatty/0.1.0")
+            .user_agent(concat!("Chatty/", env!("CARGO_PKG_VERSION")))
             .build()
             .unwrap(),
         rooms: Default::default(),

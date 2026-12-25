@@ -863,3 +863,20 @@ bdi {
     padding-inline: 10px;
   }
 }
+.updateLink {
+  float: right;
+  padding: 0 4px;
+  color: #c9d1de;
+}
+.updateDialog {
+  text-align: center;
+  font-size: 14px;
+}
+.updateDialog h2 {
+  font-size: 18px;
+  color: #fff;
+}
+.updateDialog .available,
+.updateLink.available {
+  color: #67f596;
+}

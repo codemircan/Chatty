@@ -6,6 +6,7 @@ test.beforeEach(async ({ page }) => {
       __TAURI_INTERNALS__: {
         transformCallback: () => 1,
         invoke: async (cmd: string, args: { input: string }) => {
+          if (cmd === "check_update") return null;
           if (cmd === "account") return { name: null, managed: false };
           if (cmd === "login") return "Viewer";
           if (cmd === "logout") return;
