@@ -1,0 +1,56 @@
+name: Verify Windows package
+on:
+  push:
+    branches: [release/windows-0.1.0]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm install --global pnpm@11.25.0
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm tauri build
+      - run: node tests/package.mjs
+      - shell: pwsh
+        run: |
+          mkdir out
+          Copy-Item src-tauri/target/release/bundle/nsis/Chatty_0.1.0_x64-setup.exe out
+          Copy-Item src-tauri/target/release/chatty.exe out
+          Set-Location out
+          Get-ChildItem *.exe | ForEach-Object { (Get-FileHash $_).Hash.ToLowerInvariant() + '  ' + $_.Name } | Set-Content SHA256SUMS.txt -Encoding ascii
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64
+          path: out/
+  verify:
+    needs: build
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-x64
+      - shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = "$env:LOCALAPPDATA\Chatty"
+          $exe = "$dir\chatty.exe"
+          if ((Test-Path $dir) -or (Test-Path "$env:APPDATA\app.chatty.desktop")) { throw 'Not clean' }
+          $installer = Start-Process .\Chatty_0.1.0_x64-setup.exe -WindowStyle Hidden -ArgumentList '/S' -PassThru -Wait
+          if ($installer.ExitCode -ne 0 -or !(Test-Path $exe)) { throw 'Install failed' }
+          $app = Start-Process $exe -WindowStyle Hidden -PassThru
+          Start-Sleep 15
+          if ($app.HasExited -or !$app.Responding) { throw 'Startup failed' }
+          if (!(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($app.Id) AND Name='msedgewebview2.exe'")) { throw 'WebView2 missing' }
+          if (!$app.CloseMainWindow() -or !$app.WaitForExit(10000)) { throw 'Shutdown failed' }
+          $remove = Start-Process "$dir\uninstall.exe" -WindowStyle Hidden -ArgumentList '/S' -PassThru -Wait
+          Start-Sleep 5
+          if ($remove.ExitCode -ne 0 -or (Test-Path $exe)) { throw 'Uninstall failed' }
