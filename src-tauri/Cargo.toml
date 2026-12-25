@@ -18,6 +18,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+axum = { version = "0.8", features = ["ws"] }
 keyring= {version="3.6",features= ["windows-native"] }
 base64="0.22"
 open="5"

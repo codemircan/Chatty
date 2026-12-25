@@ -16,6 +16,21 @@ test.beforeEach(async ({ page }) => {
             if ((args as any).content === "blocked") throw "limited";
             return "message-id";
           }
+          const mock = window as any;
+          if (cmd === "tools") return [mock.words ?? "", mock.url ?? null];
+          if (cmd === "channel_role") return mock.role ?? "viewer";
+          if (cmd === "filter_words") {
+            mock.words = (args as any).words;
+            return mock.words ? ["row-0"] : [];
+          }
+          if (cmd === "overlay")
+            return (mock.url = (args as any).enabled
+              ? "http://127.0.0.1:47800/mock"
+              : null);
+          if (cmd === "moderate") {
+            (mock.actions ??= []).push(args);
+            return;
+          }
           if (cmd === "catalog") return [];
           if (cmd === "layout") {
             const data = (args as any).data;
@@ -43,7 +58,11 @@ test.beforeEach(async ({ page }) => {
               { length: name === "empty" ? 0 : name === "many" ? 1000 : 1 },
               (_, i) => ({
                 created_at: "2026-12-23T12:00:00Z",
-                sender: { username: name },
+                id: "row-" + i,
+                sender: {
+                  id: 123,
+                  username: name === "demo-room" ? "Alice" : name,
+                },
                 content: n + " / " + i + " Türkçe 🎉 <script>",
               }),
             ),
@@ -387,4 +406,119 @@ test("send targets the selected panel", async ({ page: p }) => {
   expect(await p.evaluate(() => (window as any).sent)).toEqual([
     { name: "two", content: "second" },
   ]);
+});
+
+test("user history, viewer permissions, deleted events", async ({
+  page: p,
+}) => {
+  await enter(p, "demo-room");
+  await p.evaluate(() =>
+    (window as any).pushUpdate({
+      status: "live",
+      lines: [
+        {
+          id: "row-1",
+          sender: { username: "Alice", id: 123 },
+          content: "latest text",
+          created_at: new Date().toISOString(),
+        },
+        {
+          id: "row-2",
+          sender: { username: "Bob", id: 456 },
+          content: "other viewer",
+          created_at: new Date().toISOString(),
+        },
+      ],
+    }),
+  );
+  await btn(p, "View Alice history").first().click();
+  await expect(p.locator(".past")).toHaveCount(2);
+  await expect(btn(p, "Ban")).toHaveCount(0);
+  await p.getByLabel("Search user history").fill("latest");
+  await expect(p.locator(".past")).toHaveCount(1);
+  await btn(p, "Close tools").click();
+  await p.evaluate(() =>
+    (window as any).pushUpdate({
+      status: "live",
+      lines: [{ id: "row-1", is_deleted: true }],
+    }),
+  );
+  await expect(p.getByText("Message deleted")).toBeVisible();
+  await expect(p.locator("article")).toHaveCount(3);
+});
+test("opt-in moderation, timeout, permanent ban confirmation and delete", async ({
+  page: p,
+}) => {
+  await enter(p, "demo-room");
+  await btn(p, "Sign in").click();
+  await p.getByLabel("Client ID").fill("test");
+  await p.getByLabel("Client secret").fill("synthetic");
+  await p.getByLabel(/Allow bans/).check();
+  await btn(p, "Continue with Kick").click();
+  await btn(p, "View Alice history").click();
+  await expect(btn(p, "Timeout")).toHaveCount(0);
+  await btn(p, "Close tools").click();
+  await p.evaluate(() => {
+    (window as any).role = "moderator";
+  });
+  await btn(p, "View Alice history").click();
+  await p.getByLabel("Timeout in minutes").fill("0");
+  await expect(btn(p, "Timeout")).toBeDisabled();
+  await p.getByLabel("Timeout in minutes").fill("5");
+  await p.getByLabel("Reason (optional)").fill("spam");
+  await btn(p, "Timeout").click();
+  await expect(p.getByRole("status")).toContainText("accepted");
+  await btn(p, "Ban").click();
+  expect(await p.evaluate(() => (window as any).actions.length)).toBe(1);
+  await p.getByRole("button", { name: /Permanently ban Alice/ }).click();
+  await btn(p, "Unban").click();
+  await btn(p, "Delete message").click();
+  await expect(p.locator("article")).toContainText("Message deleted");
+  const actions = await p.evaluate(() => (window as any).actions);
+  expect(actions.map((a: any) => a.request.action)).toEqual([
+    "timeout",
+    "ban",
+    "unban",
+    "delete",
+  ]);
+  expect(actions[0]).toMatchObject({
+    name: "demo-room",
+    request: { minutes: 5, reason: "spam", message: "row-0" },
+  });
+});
+test("local word filters and OBS URL controls", async ({ page: p }) => {
+  await enter(p, "demo-room");
+  await btn(p, "Channel tools").click();
+  await p.locator(".tools textarea").fill("Türkçe");
+  await btn(p, "Apply filter").click();
+  await expect(p.locator("article")).toContainText("Hidden by filter");
+  await btn(p, "Start overlay").click();
+  await expect(p.getByLabel("Browser source URL")).toHaveValue(/127\.0\.0\.1/);
+  await p.screenshot({ path: "test-results/tools.png" });
+  await btn(p, "Stop overlay").click();
+  await expect(p.getByLabel("Browser source URL")).toHaveCount(0);
+  await p.locator(".tools textarea").fill("");
+  await btn(p, "Apply filter").click();
+  await expect(p.locator("article")).toContainText("Türkçe");
+});
+
+test("OBS document renders text safely on a transparent background", async ({
+  page: p,
+}) => {
+  await p.route("**/test-overlay", (route) =>
+    route.fulfill({
+      path: "src-tauri/src/overlay.html",
+      contentType: "text/html",
+    }),
+  );
+  await p.routeWebSocket("**/test-overlay/ws", (socket) =>
+    socket.send(JSON.stringify([["Demo", "<img src=x> 🎉"]])),
+  );
+  await p.goto("/test-overlay");
+  await expect(p.locator("main")).toHaveText("Demo<img src=x> 🎉");
+  await expect(p.locator("main img")).toHaveCount(0);
+  await expect(p.locator("body")).toHaveCSS(
+    "background-color",
+    "rgba(0, 0, 0, 0)",
+  );
 });

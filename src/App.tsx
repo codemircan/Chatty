@@ -1,3 +1,4 @@
+import { Drawer, setPanel, panel, activeOverlay, forgetTools } from "./studio";
 import { Account, Composer, username, accountOpen } from "./account";
 import { VisualMessage, VisualSettings, type VisualLine } from "./visuals";
 import { createMutable } from "solid-js/store";
@@ -37,7 +38,7 @@ const time = new Intl.DateTimeFormat(i18n.language, {
   hour: "2-digit",
   minute: "2-digit",
 });
-function History(props: { lines: Line[] }) {
+function History(props: { name: string; lines: Line[] }) {
   let el!: HTMLDivElement;
   const list = createVirtualizer({
     get count() {
@@ -85,7 +86,10 @@ function History(props: { lines: Line[] }) {
                   style={{ transform: "translateY(" + item.start + "px)" }}
                 >
                   <time>{time.format(new Date(line().created_at))}</time>
-                  <VisualMessage line={line()} />
+                  <VisualMessage
+                    line={line()}
+                    inspect={() => setPanel({ name: props.name, line: line() })}
+                  />
                 </article>
               );
             }}
@@ -112,12 +116,22 @@ export default function App() {
     updates.onmessage = ({ status, lines }) => {
       if (streams.get(name) !== updates) return;
       if (status !== currentStatus(name)) change(status);
-      if (lines.length) notify(name, lines);
-      if (lines.length)
-        setTabs((prev) => ({
-          ...prev,
-          [name]: prev[name].concat(lines).slice(-1000),
-        }));
+      if (lines.length) {
+        const removed = new Set(
+          lines.filter((l) => l.is_deleted).map((l) => l.id),
+        );
+        const fresh = lines.filter((l) => !l.is_deleted);
+        const visible = fresh.filter((l) => !l.filtered && !removed.has(l.id));
+        if (visible.length) notify(name, visible);
+        setTabs((prev) => {
+          let rows = prev[name].concat(fresh).slice(-1000);
+          if (removed.size)
+            rows = rows.map((l) =>
+              removed.has(l.id) ? { ...l, is_deleted: true } : l,
+            );
+          return { ...prev, [name]: rows };
+        });
+      }
     };
     void invoke<Line[]>("catalog", { name })
       .then((rows) => {
@@ -125,7 +139,11 @@ export default function App() {
         const byId = new Map(rows.map((r) => [r.id, r]));
         setTabs((prev) => ({
           ...prev,
-          [name]: prev[name].map((line) => byId.get(line.id) ?? line),
+          [name]: prev[name].map((line) =>
+            byId.has(line.id)
+              ? { ...line, parts: byId.get(line.id)?.parts }
+              : line,
+          ),
         }));
       })
       .catch(() => {
@@ -286,6 +304,7 @@ export default function App() {
       if (closed.length > 32) closed.shift();
       if (!all().some((x) => x.name === t.name)) {
         streams.delete(t.name);
+        forgetTools(t.name);
         setTabs((old) => {
           const next = { ...old };
           delete next[t.name];
@@ -409,6 +428,7 @@ export default function App() {
       setMenu();
       return;
     }
+    if (panel()) return;
     if (!e.ctrlKey || busy() || dialog() || accountOpen()) return;
     const g = focused(),
       i = g.tabs.findIndex((t) => t.name === g.active),
@@ -625,8 +645,16 @@ export default function App() {
                             >
                               {t("refresh")}
                             </button>
+                            <button
+                              class="toolsToggle"
+                              aria-label={t("channelTools")}
+                              title={t("channelTools")}
+                              onClick={() => setPanel({ name })}
+                            >
+                              {activeOverlay(name) ? "● " : ""}☷
+                            </button>
                           </header>
-                          <History lines={tabs()[name] ?? []} />
+                          <History name={name} lines={tabs()[name] ?? []} />
                           <Composer name={name} />
                         </>
                       )}
@@ -669,6 +697,14 @@ export default function App() {
       <Show when={error()}>
         <aside role="alert">{t(error())}</aside>
       </Show>
+      <Drawer
+        lines={(name) => tabs()[name] ?? []}
+        patch={(name, fn) =>
+          setTabs((prev) =>
+            prev[name] ? { ...prev, [name]: prev[name].map(fn) } : prev,
+          )
+        }
+      />
       <footer>
         {username() || t("mode")}{" "}
         <Show when={focused()?.active}>

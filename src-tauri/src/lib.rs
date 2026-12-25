@@ -2,6 +2,7 @@ mod auth;
 mod emotes;
 mod live;
 mod media;
+mod studio;
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, VecDeque};
@@ -17,6 +18,8 @@ struct Line {
     sender: Sender,
     #[serde(default)]
     is_deleted: bool,
+    #[serde(skip_deserializing)]
+    filtered: bool,
 }
 #[derive(Clone, Serialize, Deserialize)]
 struct Sender {
@@ -52,6 +55,7 @@ struct Buffer(
     Option<Channel>,
     Option<tokio::sync::oneshot::Sender<()>>,
     emotes::Catalog,
+    studio::Tools,
 );
 impl Buffer {
     fn add(&mut self, line: Line) {
@@ -127,6 +131,7 @@ async fn recent(
 
     for mut line in lines {
         buffer.3.decorate(&mut line);
+        line.filtered = buffer.4.hidden(&line.content);
         buffer.add(line)
     }
     Ok((name, buffer.0.iter().cloned().collect(), broadcasting))
@@ -198,6 +203,11 @@ fn start_stream(
                         };
                         update.lines.retain_mut(|l| {
                             b.3.decorate(l);
+                            l.filtered = b.4.hidden(&l.content);
+                            if l.is_deleted {
+                                b.deleted(&l.id);
+                                return true;
+                            }
                             if b.0.iter().any(|m| m.id == l.id) {
                                 return false;
                             }
@@ -302,6 +312,11 @@ pub fn run() {
             auth::login,
             auth::cancel_login,
             auth::logout,
+            studio::filter_words,
+            studio::overlay,
+            studio::tools,
+            auth::channel_role,
+            auth::moderate,
             auth::send_chat
         ])
         .run(tauri::generate_context!())
@@ -330,6 +345,7 @@ mod tests {
                     username: String::new(),
                 },
                 is_deleted: false,
+                filtered: false,
             })
         }
         assert_eq!(b.0.len(), 1000);
@@ -368,7 +384,13 @@ async fn live_ipc() {
     let channel: Channel = get(&state.client, name.clone()).await.unwrap();
     state.rooms.lock().unwrap().insert(
         name.clone(),
-        Buffer(Default::default(), Some(channel), None, Default::default()),
+        Buffer(
+            Default::default(),
+            Some(channel),
+            None,
+            Default::default(),
+            Default::default(),
+        ),
     );
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
     let updates = tauri::ipc::Channel::new(move |body| {

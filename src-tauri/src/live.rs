@@ -38,7 +38,33 @@ fn endpoint(url: &str) -> bool {
 fn publication(frame: &Value, topic: &str) -> Option<Line> {
     let p = &frame["push"];
     let envelope = &p["pub"]["data"];
-    if p["channel"] != topic || envelope["event"] != r"App\Events\ChatMessageEvent" {
+    if p["channel"] != topic {
+        return None;
+    }
+    if envelope["event"] == r"App\Events\MessageDeletedEvent" {
+        let raw = &envelope["data"];
+        let v: Value = match raw.as_str() {
+            Some(s) => serde_json::from_str(s).ok()?,
+            None => raw.clone(),
+        };
+        let id = v["message"]["id"]
+            .as_str()
+            .or_else(|| v["message_id"].as_str())?;
+        return Some(Line {
+            id: id.into(),
+            is_deleted: true,
+            filtered: false,
+            content: String::new(),
+            created_at: String::new(),
+            parts: vec![],
+            sender: Sender {
+                id: 0,
+                username: String::new(),
+                identity: None,
+            },
+        });
+    }
+    if envelope["event"] != r"App\Events\ChatMessageEvent" {
         return None;
     }
     let data = &envelope["data"];
@@ -157,4 +183,13 @@ mod tests {
         .unwrap();
         assert!(received >= 3);
     }
+}
+
+#[test]
+fn deletion_event() {
+    let event = json!({"push":{"channel":"chatrooms.42.v2","pub":{"data":{"event":r"App\Events\MessageDeletedEvent","data":{"message":{"id":"abc"}}}}}});
+    let line = publication(&event, "chatrooms.42.v2").unwrap();
+    assert_eq!(line.id, "abc");
+    assert!(line.is_deleted);
+    assert!(publication(&event, "chatrooms.1.v2").is_none());
 }

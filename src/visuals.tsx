@@ -5,6 +5,8 @@ import i18n from "i18next";
 type Part = { text: string; url?: string; source: string };
 type Badge = { name: string; image_url: string };
 export type VisualLine = {
+  is_deleted?: boolean;
+  filtered?: boolean;
   id: string;
   sender: {
     username: string;
@@ -180,7 +182,7 @@ function Icon(p: {
     </Show>
   );
 }
-export function VisualMessage(p: { line: VisualLine }) {
+export function VisualMessage(p: { line: VisualLine; inspect: () => void }) {
   const sender = () => p.line.sender;
   const style = () => (styles.value() ? profiles[sender().id ?? 0] : undefined);
   createEffect(() => {
@@ -206,24 +208,39 @@ export function VisualMessage(p: { line: VisualLine }) {
           {(b) => <Icon badge url={b()} name="7TV" source="7TV" />}
         </Show>
       </Show>
-      <bdi
-        classList={{ painted: !!background() }}
-        style={{
-          "--nick": sender().identity?.color,
-          "background-image": background(),
-        }}
+      <button
+        class="nickname"
+        aria-label={String(i18n.t("inspect", { user: sender().username }))}
+        onClick={p.inspect}
       >
-        {sender().username}
-      </bdi>{" "}
+        <bdi
+          classList={{ painted: !!background() }}
+          style={{
+            "--nick": sender().identity?.color,
+            "background-image": background(),
+          }}
+        >
+          {sender().username}
+        </bdi>
+      </button>{" "}
       <span class="message" dir="auto">
-        <Show when={p.line.parts?.length} fallback={p.line.content}>
-          <For each={p.line.parts}>
-            {(part) => (
-              <Show when={part.url && emotes.value()} fallback={part.text}>
-                <Icon url={part.url!} name={part.text} source={part.source} />
-              </Show>
-            )}
-          </For>
+        <Show
+          when={!p.line.filtered && !p.line.is_deleted}
+          fallback={
+            <em class="muted">
+              {i18n.t(p.line.is_deleted ? "deleted" : "filtered")}
+            </em>
+          }
+        >
+          <Show when={p.line.parts?.length} fallback={p.line.content}>
+            <For each={p.line.parts}>
+              {(part) => (
+                <Show when={part.url && emotes.value()} fallback={part.text}>
+                  <Icon url={part.url!} name={part.text} source={part.source} />
+                </Show>
+              )}
+            </For>
+          </Show>
         </Show>
       </span>
     </>

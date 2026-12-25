@@ -17,6 +17,8 @@ const API: &str = "https://api.kick.com/public/v1";
 const TOKEN: &str = "https://id.kick.com/oauth/token";
 #[derive(Serialize, Deserialize, Clone)]
 struct Config {
+    #[serde(default)]
+    moderation: bool,
     id: String,
     secret: Option<String>,
     proxy: Option<String>,
@@ -27,6 +29,7 @@ struct Saved {
     refresh: String,
 }
 struct Session {
+    uid: u64,
     saved: Saved,
     access: String,
     until: Instant,
@@ -66,6 +69,7 @@ fn managed() -> Result<Option<Config>> {
                 return Err("authConfig");
             }
             Ok(Some(Config {
+                moderation: false,
                 id,
                 secret: None,
                 proxy: Some(format!("{}/token", base.trim_end_matches('/'))),
@@ -94,13 +98,20 @@ fn random() -> String {
     }
     URL_SAFE_NO_PAD.encode(bytes)
 }
-fn authorize(id: &str, state: &str, verifier: &str) -> Url {
+fn authorize(moderation: bool, id: &str, state: &str, verifier: &str) -> Url {
     let mut u = Url::parse("https://id.kick.com/oauth/authorize").unwrap();
     u.query_pairs_mut().extend_pairs([
         ("client_id", id),
         ("redirect_uri", REDIRECT),
         ("response_type", "code"),
-        ("scope", "user:read chat:write"),
+        (
+            "scope",
+            if moderation {
+                "user:read chat:write moderation:ban moderation:chat_message:manage"
+            } else {
+                "user:read chat:write"
+            },
+        ),
         ("state", state),
         ("code_challenge_method", "S256"),
         (
@@ -217,6 +228,7 @@ async fn exchange(
     }
     let ttl = v["expires_in"].as_u64().unwrap_or(3600).clamp(60, 86400);
     Ok(Session {
+        uid: 0,
         access,
         saved: Saved {
             config,
@@ -226,7 +238,7 @@ async fn exchange(
         name: String::new(),
     })
 }
-async fn identify(c: &Client, access: &str, api: &str) -> Result<String> {
+async fn identify(c: &Client, access: &str, api: &str) -> Result<(String, u64)> {
     let r = c
         .get(format!("{api}/users"))
         .bearer_auth(access)
@@ -237,15 +249,20 @@ async fn identify(c: &Client, access: &str, api: &str) -> Result<String> {
         return Err("authProfile");
     }
     let v: Value = r.json().await.map_err(|_| "format")?;
+    let uid = v["data"][0]["user_id"]
+        .as_u64()
+        .filter(|n| *n > 0)
+        .ok_or("authProfile")?;
     v["data"][0]["name"]
         .as_str()
         .filter(|s| !s.is_empty())
-        .map(String::from)
+        .map(|s| (s.to_owned(), uid))
         .ok_or("authProfile")
 }
 async fn install(slot: &mut Option<Session>, mut s: Session) -> Result<String> {
     persist(&s.saved)?;
-    let name = identify(&client(), &s.access, API).await?;
+    let (name, uid) = identify(&client(), &s.access, API).await?;
+    s.uid = uid;
     s.name = name.clone();
     *slot = Some(s);
     Ok(name)
@@ -288,24 +305,31 @@ pub fn cancel_login(auth: tauri::State<Auth>) {
     }
 }
 #[tauri::command]
-pub async fn login(id: String, secret: String, auth: tauri::State<'_, Auth>) -> Result<String> {
+pub async fn login(
+    moderation: bool,
+    id: String,
+    secret: String,
+    auth: tauri::State<'_, Auth>,
+) -> Result<String> {
     let mut slot = auth.session.try_lock().map_err(|_| "authBusy")?;
     if slot.is_some() {
         return Err("authBusy");
     }
-    let config = match managed()? {
+    let mut config = match managed()? {
         Some(c) => c,
         None => {
             if id.trim().is_empty() || secret.trim().is_empty() {
                 return Err("authConfig");
             }
             Config {
+                moderation: false,
                 id: id.trim().into(),
                 secret: Some(secret.trim().into()),
                 proxy: None,
             }
         }
     };
+    config.moderation = moderation;
     let listener = TcpListener::bind("127.0.0.1:47823")
         .await
         .map_err(|_| "authPort")?;
@@ -313,7 +337,7 @@ pub async fn login(id: String, secret: String, auth: tauri::State<'_, Auth>) -> 
     let state = random();
     let (tx, rx) = tokio::sync::oneshot::channel();
     *auth.cancel.lock().map_err(|_| "authBusy")? = Some(tx);
-    open::that_detached(authorize(&config.id, &state, &verifier).as_str())
+    open::that_detached(authorize(moderation, &config.id, &state, &verifier).as_str())
         .map_err(|_| "authBrowser")?;
     let code = tokio::select! {_=rx=>return Err("cancelled"),v=timeout(Duration::from_secs(180),callback(listener,&state))=>v.map_err(|_|"authTimeout")??};
     let s = exchange(&client(), config, Some((&code, &verifier)), "").await?;
@@ -373,18 +397,7 @@ pub async fn send_chat(
     let mut slot = auth.session.lock().await;
     let session = slot.as_mut().ok_or("expired")?;
     let c = client();
-    if Instant::now() >= session.until {
-        let mut next = exchange(
-            &c,
-            session.saved.config.clone(),
-            None,
-            &session.saved.refresh,
-        )
-        .await?;
-        persist(&next.saved)?;
-        next.name = session.name.clone();
-        *session = next
-    }
+    renew(session, &c).await?;
     let result = publish(&c, API, &session.access, uid, &content).await;
     if result == Err("expired") {
         session.until = Instant::now()
@@ -399,7 +412,7 @@ mod tests {
     fn pkce_and_callback() {
         let state = random();
         let verifier = random();
-        let url = authorize("example", &state, &verifier);
+        let url = authorize(false, "example", &state, &verifier);
         assert_eq!(url.host_str(), Some("id.kick.com"));
         let pairs = url
             .query_pairs()
@@ -478,6 +491,7 @@ mod tests {
         )
         .await;
         let cfg = Config {
+            moderation: false,
             id: "demo".into(),
             secret: None,
             proxy: Some(url),
@@ -498,9 +512,78 @@ mod tests {
         let s = exchange(&c, cfg, None, &s.saved.refresh).await.unwrap();
         assert!(req.await.unwrap().contains("refresh_token=old"));
         assert_eq!(s.saved.refresh, "rotated");
-        let (api, req) = mock(200, json!({"data":[{"name":"Viewer"}]})).await;
-        assert_eq!(identify(&c, &s.access, &api).await.unwrap(), "Viewer");
+        let (api, req) = mock(200, json!({"data":[{"name":"Viewer","user_id":11}]})).await;
+        assert_eq!(
+            identify(&c, &s.access, &api).await.unwrap(),
+            ("Viewer".into(), 11)
+        );
         assert!(req.await.unwrap().contains("Bearer second"));
+    }
+    #[tokio::test]
+    async fn moderation_contract() {
+        let c = Client::builder().no_proxy().build().unwrap();
+        let target = Target {
+            owner: 42,
+            user: 71,
+            message: uuid::Uuid::new_v4(),
+        };
+        let scopes = authorize(true, "id", "state", "verifier");
+        assert!(
+            scopes.query_pairs().any(|(k, v)| k == "scope"
+                && v.contains("moderation:ban moderation:chat_message:manage"))
+        );
+        for action in [Action::Timeout, Action::Ban, Action::Unban, Action::Delete] {
+            let req = Request {
+                action,
+                message: target.message.to_string(),
+                minutes: 12,
+                reason: "flood".into(),
+            };
+            let (url, received) = mock(200, json!({})).await;
+            execute(&c, &url, "local-test", &target, &req)
+                .await
+                .unwrap();
+            let raw = received.await.unwrap();
+            let (head, body) = raw.split_once("\r\n\r\n").unwrap();
+            assert!(head.contains("Bearer local-test"));
+            if matches!(action, Action::Delete) {
+                assert!(head.starts_with(&format!("DELETE /chat/{} ", target.message)));
+                continue;
+            }
+            let verb = if matches!(action, Action::Unban) {
+                "DELETE"
+            } else {
+                "POST"
+            };
+            assert!(head.starts_with(&format!("{verb} /moderation/bans ")));
+            let v: Value = serde_json::from_str(body).unwrap();
+            assert_eq!(v["user_id"], 71);
+            assert_eq!(v["broadcaster_user_id"], 42);
+            assert_eq!(
+                v.get("duration").is_some(),
+                matches!(action, Action::Timeout)
+            );
+            if matches!(action, Action::Timeout) {
+                assert_eq!(v["duration"], 12)
+            }
+        }
+        let mut req = Request {
+            action: Action::Timeout,
+            message: target.message.to_string(),
+            minutes: 0,
+            reason: String::new(),
+        };
+        assert_eq!(
+            execute(&c, "http://127.0.0.1", "demo", &target, &req).await,
+            Err("modInvalid")
+        );
+        req.minutes = 2;
+        let (url, received) = mock(403, json!({})).await;
+        assert_eq!(
+            execute(&c, &url, "demo", &target, &req).await,
+            Err("modForbidden")
+        );
+        received.await.unwrap();
     }
     #[tokio::test]
     async fn delivery() {
@@ -553,4 +636,165 @@ fn temporary_windows_vault_roundtrip() {
     item.delete_credential().unwrap();
     assert_eq!(saved.unwrap(), b"synthetic-refresh");
     assert!(matches!(item.get_secret(), Err(keyring::Error::NoEntry)));
+}
+
+async fn renew(session: &mut Session, c: &Client) -> Result<()> {
+    if Instant::now() >= session.until {
+        let mut next = exchange(
+            &c,
+            session.saved.config.clone(),
+            None,
+            &session.saved.refresh,
+        )
+        .await?;
+        persist(&next.saved)?;
+        next.uid = session.uid;
+        next.name = session.name.clone();
+        *session = next
+    }
+    Ok(())
+}
+
+#[derive(Deserialize, Clone, Copy)]
+#[serde(rename_all = "lowercase")]
+pub enum Action {
+    Delete,
+    Timeout,
+    Ban,
+    Unban,
+}
+
+async fn role(state: &super::State, name: &str, s: &Session) -> Result<(&'static str, u64)> {
+    let owner = state
+        .rooms
+        .lock()
+        .map_err(|_| "missing")?
+        .get(name)
+        .and_then(|b| b.1.as_ref())
+        .map(|c| c.user_id)
+        .filter(|n| *n > 0)
+        .ok_or("missing")?;
+    if owner == s.uid {
+        return Ok(("broadcaster", owner));
+    }
+    let user = super::slug(&s.name)?;
+    let v: Value = super::get(&state.client, format!("{name}/users/{user}")).await?;
+    if v["id"] != s.uid {
+        return Err("roleUnknown");
+    }
+    Ok((
+        if v["is_moderator"] == true {
+            "moderator"
+        } else {
+            "viewer"
+        },
+        owner,
+    ))
+}
+#[tauri::command]
+pub async fn channel_role(
+    name: String,
+    state: tauri::State<'_, super::State>,
+    auth: tauri::State<'_, Auth>,
+) -> Result<&'static str> {
+    let guard = auth.session.lock().await;
+    let s = guard.as_ref().ok_or("expired")?;
+    if !s.saved.config.moderation {
+        return Ok("viewer");
+    }
+    Ok(role(&state, &name, s).await?.0)
+}
+struct Target {
+    owner: u64,
+    user: u64,
+    message: uuid::Uuid,
+}
+#[derive(Deserialize)]
+pub struct Request {
+    action: Action,
+    message: String,
+    minutes: u32,
+    reason: String,
+}
+async fn execute(c: &Client, api: &str, token: &str, target: &Target, req: &Request) -> Result<()> {
+    let mut data = json!({"broadcaster_user_id":target.owner,"user_id":target.user});
+    let url = format!("{api}/moderation/bans");
+    let request = match req.action {
+        Action::Delete => c.delete(format!("{api}/chat/{}", target.message)),
+        Action::Unban => c.delete(url).json(&data),
+        Action::Timeout | Action::Ban => {
+            if req.reason.chars().count() > 100 {
+                return Err("modInvalid");
+            }
+            if !req.reason.trim().is_empty() {
+                data["reason"] = json!(req.reason)
+            }
+            if matches!(req.action, Action::Timeout) {
+                if !(1..=10080).contains(&req.minutes) {
+                    return Err("modInvalid");
+                }
+                data["duration"] = json!(req.minutes)
+            }
+            c.post(url).json(&data)
+        }
+    };
+    let res = request
+        .bearer_auth(token)
+        .send()
+        .await
+        .map_err(|_| "modUncertain")?;
+    match res.status().as_u16() {
+        200..=299 => Ok(()),
+        401 => Err("expired"),
+        403 => Err("modForbidden"),
+        429 => Err("limited"),
+        400..=499 => Err("modRejected"),
+        _ => Err("modUncertain"),
+    }
+}
+#[tauri::command]
+pub async fn moderate(
+    name: String,
+    request: Request,
+    auth: tauri::State<'_, Auth>,
+    state: tauri::State<'_, super::State>,
+) -> Result<()> {
+    let mut slot = auth.session.lock().await;
+    let s = slot.as_mut().ok_or("expired")?;
+    if !s.saved.config.moderation {
+        return Err("modForbidden");
+    }
+    let (access, owner) = role(&state, &name, s).await?;
+    if access == "viewer" {
+        return Err("modForbidden");
+    }
+    let user = {
+        let rooms = state.rooms.lock().map_err(|_| "missing")?;
+        let msg = rooms
+            .get(&name)
+            .and_then(|b| b.0.iter().find(|m| m.id == request.message))
+            .ok_or("staleMessage")?;
+        if msg.is_deleted && matches!(request.action, Action::Delete) {
+            return Err("staleMessage");
+        }
+        msg.sender.id
+    };
+    if user == 0 || user == owner || user == s.uid {
+        return Err("modForbidden");
+    }
+    let target = Target {
+        owner,
+        user,
+        message: uuid::Uuid::parse_str(&request.message).map_err(|_| "staleMessage")?,
+    };
+    let c = client();
+    renew(s, &c).await?;
+    execute(&c, API, &s.access, &target, &request).await?;
+    if matches!(request.action, Action::Delete)
+        && let Ok(mut rooms) = state.rooms.lock()
+        && let Some(b) = rooms.get_mut(&name)
+    {
+        b.deleted(&request.message)
+    }
+    Ok(())
 }

@@ -62,3 +62,21 @@ Tests use synthetic credentials. Run node --test proxy/server.test.mjs and cargo
 ## License
 
 See the [GNU Affero General Public License v3](LICENSE).
+
+## Moderator and broadcaster tools
+
+Select a username to open the user card and search the messages retained in the current channel buffer. Select a particular message to make it the target. Deleted messages stay in memory as flagged rows and appear as placeholders.
+
+To moderate, sign out and sign back in with the optional moderation checkbox selected. This adds the Kick scopes `moderation:ban` and `moderation:chat_message:manage`. The drawer verifies the signed-in account against the channel owner ID or the moderator flag returned by the unofficial Kick channel user endpoint. When the role cannot be verified, actions stay disabled. Kick makes the final authorization decision.
+
+- Timeout accepts 1 to 10,080 minutes. The optional reason is limited to 100 characters.
+- Delete message, Timeout and Unban take effect immediately. Unban also removes an active timeout. Permanent bans require confirmation.
+- A failed or uncertain request is never automatically retried. Check the channel before trying again.
+
+### Local filtering and OBS
+
+Open Channel tools next to Refresh. Enter one literal phrase per line and apply the filter. Matching ignores case and applies to substrings in the raw message. This only changes local display and the overlay. It does not modify the channel on Kick.
+
+Choose Start overlay and paste the copied URL into an OBS Browser Source on the same computer. The transparent page displays the most recent 25 unfiltered, undeleted messages as plain text. No account is required. The HTTP and WebSocket server binds only to 127.0.0.1. Anyone with local access and the URL can read the overlay. Stop overlay to invalidate the URL. Starting it again creates a new URL. Closing the last tab for a channel clears its filters and stops its overlay.
+
+Moderation tests use mock HTTP responses. The local overlay test uses a real loopback socket. Browser tests simulate desktop IPC and check rendering independently of OBS.

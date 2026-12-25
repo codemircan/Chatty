@@ -36,6 +36,7 @@ export function Account() {
     fail("");
     try {
       const name = await invoke<string>("login", {
+        moderation: values.has("moderation"),
         id: values.get("id") ?? "",
         secret: values.get("secret") ?? "",
       });
@@ -117,6 +118,10 @@ export function Account() {
                   }}
                 >
                   <p>{t("permission")}</p>
+                  <label class="modOpt">
+                    <input type="checkbox" name="moderation" />
+                    {t("modOpt")}
+                  </label>
                   <Show when={!managed()}>
                     <p>{t("personalApp")}</p>
                     <code>http://localhost:47823/auth/callback</code>

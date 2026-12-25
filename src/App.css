@@ -494,3 +494,126 @@ bdi {
   padding: 4px 0 8px;
   font-size: 13px;
 }
+.nickname {
+  padding: 0;
+  border-radius: 3px;
+  vertical-align: baseline;
+}
+.nickname:hover {
+  text-decoration: underline;
+}
+.body header .toolsToggle {
+  margin-left: 0;
+  font-size: 18px;
+}
+.auth label.modOpt {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  color: #ced5df;
+}
+.modOpt input {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  accent-color: #67f596;
+}
+.toolshade {
+  position: fixed;
+  inset: 0;
+  background: #07090b66;
+  z-index: 10;
+}
+.tools {
+  right: 0;
+  top: 0;
+  bottom: 0;
+  width: min(360px, 96vw);
+  background: #181b1f;
+  padding: 18px;
+  overflow: auto;
+  display: block;
+  box-shadow: -8px 0 30px #0005;
+}
+.toolhead,
+.actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+}
+.toolhead h2 {
+  font-weight: 650;
+  font-size: 20px;
+  overflow-wrap: anywhere;
+}
+.tools h3 {
+  font-weight: 650;
+  margin: 22px 0 9px;
+}
+.tools p,
+.tools label {
+  color: #b8c1cb;
+  text-align: left;
+  font-size: 14px;
+  margin: 10px 0;
+  display: block;
+}
+.tools [role="status"] {
+  color: #92eab5;
+}
+.tools input,
+.tools textarea,
+.tools blockquote {
+  background: #101216;
+  border: 1px solid #373c44;
+  color: #e8e9eb;
+  width: 100%;
+  border-radius: 7px;
+  padding: 9px;
+  margin-top: 6px;
+  overflow-wrap: anywhere;
+}
+.tools textarea {
+  resize: vertical;
+  min-height: 70px;
+}
+.tools button {
+  font-size: 14px;
+}
+.toolbutton,
+.actions button {
+  background: #292f36;
+}
+.toolbutton {
+  margin: 10px 0;
+}
+.actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+}
+.actions button:hover,
+.toolbutton:hover {
+  background: #37424b;
+}
+.danger {
+  margin-top: 8px;
+  background: #8e303c;
+}
+.past {
+  display: block;
+  width: 100%;
+  text-align: left;
+  border-bottom: 1px solid #30363e;
+  overflow-wrap: anywhere;
+}
+.past.chosen {
+  background: #233830;
+}
+.muted {
+  background: transparent;
+  color: #a5abb6;
+  font: italic 14px "Segoe UI";
+  margin: 0;
+  padding: 0;
+}

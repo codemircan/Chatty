@@ -1,0 +1,56 @@
+<!doctype html>
+<meta charset="utf-8" />
+<style>
+  body {
+    margin: 0;
+    background: transparent;
+    color: white;
+    font:
+      600 22px/1.4 "Segoe UI",
+      sans-serif;
+    text-shadow: 0 1px 4px #000;
+  }
+  main {
+    position: fixed;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    padding: 10px;
+  }
+  div {
+    background: #101216bf;
+    border-radius: 8px;
+    padding: 6px 12px;
+    margin-top: 5px;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+  }
+  bdi {
+    color: #78f9b2;
+    margin-right: 10px;
+  }
+</style>
+<main></main>
+<script>
+  const root = document.querySelector("main");
+  function connect() {
+    const socket = new WebSocket(
+      "ws://" + location.host + location.pathname + "/ws",
+    );
+    socket.onmessage = (e) =>
+      root.replaceChildren(
+        ...JSON.parse(e.data).map(([user, message]) => {
+          const row = document.createElement("div"),
+            nick = document.createElement("bdi");
+          nick.textContent = user;
+          row.append(nick, document.createTextNode(message));
+          return row;
+        }),
+      );
+    socket.onclose = () => {
+      root.replaceChildren();
+      setTimeout(connect, 3000);
+    };
+  }
+  connect();
+</script>
