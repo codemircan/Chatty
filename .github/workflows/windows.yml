@@ -1,0 +1,49 @@
+name: Publish verified Windows 0.1.2
+on:
+  push:
+    branches: [release/windows-0.1.2]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: codemircan/Chatty
+    steps:
+      - name: Assemble the tested files and verify checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import base64, json, subprocess
+          files = {"Chatty_0.1.2_x64-setup.exe":["a22fc43eb5ac13b643634f040e650db24beec861","efe7d4fef3160d1864bc9aa1cca3e6e38ace4edc","911dab609e69391a0aeec251fd9e91157d14141a","c6a895d038b29dce9f36f47340312a45d38b30cc","8f5d5e8d7a9ca80e5b291037f8e769c072d56c07"],"chatty.exe":["19309cd887af2dc0a8b72e246f25bc433f31a633","362642397ba16ae1a2d343e72ae7afedc79bf77f","e3697df28accf62ce0df1b4d3c2dbb1abc61d35b","fdd25da5070b863881c489b9493d5391ad93d0f8","e723c6a3afb749b9904d1feb0b7335020b8f5d37","f238cb687f94e4ec1b560d499e7c1488e1e1ab11","21ae71b4e51e0a8b4832fb786daf06c2373e8949","e89ead5820f4fd9f209a20626ac1faf7ae66d72d","335b021052b1162b5b0d212c8b42a720d37c5c91","2ec991e654296fa1b13e1484f524cc70077a765a","f93f8fe65f98993169667bb6d976737208cbed09","d3f1fd24499f3016290b154e6ff0bddad9fbaad2","90c65c76422dc412eefa2b6a4b2aeb33f65b4b5c"],"SHA256SUMS.txt":["12706d15cc13cb4a71bb56d1f90ffdd14fe6d735"]}
+          for name, parts in files.items():
+              with open(name, 'wb') as out:
+                  for part in parts:
+                      response = json.loads(subprocess.check_output(['gh','api','repos/codemircan/Chatty/git/blobs/'+part]))
+                      assert response['sha'] == part
+                      out.write(base64.b64decode(response['content']))
+          PY
+          echo 'a31df9206592ad3a88088fbc33182c587f6346005cf455193522f5db4f1767ac  SHA256SUMS.txt' | sha256sum -c -
+          sha256sum -c SHA256SUMS.txt
+      - name: Publish verified Windows assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/codemircan/Chatty/commits/main --jq .sha)" = '795a828d1aafa13d6e43924f843fd54e66a95824'
+          cat > notes.md <<'NOTES'
+          ## Chatty 0.1.2 for Windows x64
+
+          **Upgrade manually from 0.1.0 or 0.1.1.** Download **Chatty_0.1.2_x64-setup.exe**, close Chatty and run the installer. For standalone use, download chatty.exe. Microsoft Edge WebView2 is required.
+
+          ### Release notifications
+
+          Chatty checks GitHub for newer stable releases on startup and every six hours. Use **Check for updates** in the footer to check manually. When an update is available, choose **Open GitHub Releases** to view it in your browser.
+
+          In-app downloading and installation have been removed. This release does not include an updater manifest or signature. Windows may display a warning for unsigned executables. Compare your download against SHA256SUMS.txt.
+
+          [Setup and usage](https://github.com/codemircan/Chatty/blob/v0.1.2/README.md)
+          NOTES
+          gh release create v0.1.2 Chatty_0.1.2_x64-setup.exe chatty.exe SHA256SUMS.txt --target 795a828d1aafa13d6e43924f843fd54e66a95824 --title "Chatty v0.1.2 for Windows x64" --notes-file notes.md --latest
