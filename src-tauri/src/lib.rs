@@ -328,8 +328,6 @@ async fn cosmetics(ids: Vec<u64>, state: tauri::State<'_, State>) -> Result<serd
 }
 pub fn run() {
     tauri::Builder::default()
-        .plugin(tauri_plugin_updater::Builder::new().build())
-        .manage(updates::Pending::default())
         .manage(auth::Auth::default())
         .manage(media::Cache::default())
         .on_window_event(windows::events)
@@ -348,7 +346,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             updates::check_update,
-            updates::install_update,
+            updates::open_releases,
             archive::archive_settings,
             archive::search_messages,
             windows::popout,

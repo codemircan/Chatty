@@ -7,7 +7,7 @@ test.beforeEach(async ({ page }) => {
     w.attempts = [];
     w.__TAURI_INTERNALS__ = {
       transformCallback: () => 1,
-      invoke: async (cmd: string, args: any) => {
+      invoke: async (cmd: string) => {
         if (cmd === "account") return { name: null, managed: false };
         if (cmd === "archive_settings") return { enabled: false, days: 30 };
         if (cmd === "check_update") {
@@ -15,16 +15,16 @@ test.beforeEach(async ({ page }) => {
           if (w.offline) throw "offline";
           return w.next;
         }
-        if (cmd === "install_update") {
-          w.attempts.push(args);
-          throw "unverified";
+        if (cmd === "open_releases") {
+          w.attempts.push(cmd);
+          if (w.attempts.length === 1) throw "browser";
         }
       },
     };
   });
 });
 
-test("startup detects updates, deferral is safe and a failed install requires rechecking", async ({
+test("startup detects updates, deferral is safe and opening GitHub requires a click", async ({
   page,
 }) => {
   await page.addInitScript(() => {
@@ -36,13 +36,15 @@ test("startup detects updates, deferral is safe and a failed install requires re
   await page.getByText("Later", { exact: true }).click();
   expect(await page.evaluate(() => (window as any).attempts)).toEqual([]);
   await update.click();
-  await page.getByText("Install and restart", { exact: true }).click();
-  await page.getByText("Update failed · Retry").click();
-  await expect(update).toBeVisible();
+  const open = page.getByText("Open GitHub Releases", { exact: true });
+  await open.click();
+  await expect(page.getByRole("alert")).toBeVisible();
+  await open.click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
   expect(await page.evaluate(() => (window as any).attempts)).toEqual([
-    { version: "0.1.2" },
+    "open_releases",
+    "open_releases",
   ]);
-  expect(await page.evaluate(() => (window as any).checks)).toBe(2);
 });
 test("offline startup, manual retry, and scheduled detection", async ({
   page,

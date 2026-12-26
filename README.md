@@ -21,7 +21,7 @@ Live chat indicates subscription acknowledgement, not broadcaster status. Connec
 
 ## Verification
 
-Run pnpm build followed by pnpm exec playwright test for Edge UI tests with simulated Tauri IPC. For live tests, set CHATTY_TEST_CHANNEL to an active channel slug (default blonderabbit) and run cargo test --manifest-path src-tauri/Cargo.toml --lib -- --include-ignored --skip native_popout --skip signed_update_roundtrip. The live tests require chat activity within 45 seconds.
+Run pnpm build followed by pnpm exec playwright test for Edge UI tests with simulated Tauri IPC. For live tests, set CHATTY_TEST_CHANNEL to an active channel slug (default blonderabbit) and run cargo test --manifest-path src-tauri/Cargo.toml --lib -- --include-ignored --skip native_popout. The live tests require chat activity within 45 seconds.
 
 ## Tabs and panels
 
@@ -114,20 +114,12 @@ Use Windows x64 with Microsoft Edge, WebView2, Node.js 24 and pnpm 11. Install t
 1. Run `pnpm install --frozen-lockfile`, `pnpm peers check` and `pnpm audit`.
 2. Run `pnpm test` for the production frontend build, proxy tests, offline Rust suite, Edge tests and native WebView2 test. The load test submits 100 batches of 50 messages over five seconds through simulated IPC. It checks virtualization, follow mode, scroll position and appearance preferences. The p95 timing measures synchronous callback time, excluding paint and network latency.
 3. Run the live checks in **Verification** separately. These require an active Kick channel.
-4. Use the signed build instructions below for distributable files. For a development build without update signing, run `pnpm tauri build` followed by `node tests/package.mjs`.
+4. Run `pnpm release:windows` to test, build the Windows installer and generate SHA256SUMS.txt in `src-tauri/target/release/windows-VERSION/`. This requires no signing keys.
 
-## Automatic updates (Windows x64, from 0.1.1)
+## Release notifications
 
-The main window checks [the latest stable release](https://github.com/codemircan/Chatty/releases/latest/download/latest.json) on launch and every six hours. Use **Check for updates** in the footer to retry manually. A background failure leaves chat available. Choose **Later** to continue chatting or **Install and restart** after saving drafts. The installer closes all Chatty windows. Version 0.1.0 requires a manual upgrade. A release without latest.json cannot serve automatic updates.
+Starting with 0.1.2, Chatty checks the latest stable GitHub release on startup and every six hours. Use **Check for updates** in the main window to check manually. When an update is available, choose **Open GitHub Releases** to view the release in your browser.
 
-Chatty accepts a newer version only from the matching installer URL in codemircan/Chatty. Tauri verifies the installer against the embedded public key and requires the signature to cover the announced version. Windows publisher trust is a separate Authenticode check. An updater signature alone does not establish a Windows publisher identity.
+Download the Windows x64 installer from [GitHub Releases](https://github.com/codemircan/Chatty/releases/latest), close Chatty and run the installer manually. This also applies to users upgrading from 0.1.0 or 0.1.1. The application never downloads or executes an update package. Windows may display a warning for unsigned executables.
 
-### Maintainer release procedure
-
-Use PowerShell 7 on Windows, a clean checkout and the authorized signing account. The local updater private key is encrypted with Windows DPAPI (CurrentUser) in `%LOCALAPPDATA%\ChattySigning\chatty.key.dpapi`. Never commit this file or upload a private key with releases. Maintain a separate protected recovery backup before distributing the first update-enabled client. A replacement signing key cannot update existing clients without a migration.
-
-1. Keep package.json, Cargo.toml, Cargo.lock and tauri.conf.json versions in sync. Run `pnpm install --frozen-lockfile`.
-2. For a trusted publisher build, run `pnpm release:authenticode YOUR_CERTIFICATE_THUMBPRINT`. This requires a valid code signing certificate and private key in CurrentUser/My, Windows SDK SignTool and timestamp service access. The script verifies both executables and timestamps before signing the update. For updater signatures alone, run `pnpm release:windows`. Plain `pnpm tauri build` does not produce a signed update.
-3. Check that the command succeeds. The Rust integration test uses the actual Tauri updater with a loopback server, tests the same version and a simulated older client, verifies the package and rejects a modified installer and a mismatched version. It never launches the installer. To separately exercise SignTool without a publisher certificate, run `pwsh -File tests/authenticode.ps1` on a development build. This uses disposable copies and removes its test certificate.
-4. Use only the five files from `src-tauri/target/release/updates-VERSION/` after a successful run. Attach the NSIS installer, its .sig file, chatty.exe, SHA256SUMS.txt and latest.json together to a draft GitHub release tagged vVERSION at the tested commit. Publish it as the latest stable release after testing the installer. Do not rename or re-sign the binaries after staging.
-5. Verify the public latest.json endpoint and test upgrading a previous updater-enabled build on a disposable Windows profile. The 0.1.0 verification workflow on the release branch is historical and does not sign new builds.
+Publish the installer, chatty.exe and SHA256SUMS.txt together under a stable vMAJOR.MINOR.PATCH tag. Keep previous releases intact.

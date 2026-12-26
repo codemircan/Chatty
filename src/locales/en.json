@@ -155,14 +155,13 @@
   "updatesAvailable": "Update available",
   "updatesChecking": "Checking…",
   "updatesCurrent": "Up to date",
-  "updatesInstalling": "Installing…",
   "updatesRetry": "Check failed · Retry",
-  "updatesFailed": "Update failed · Retry",
   "updatesLater": "Later",
-  "updatesInstall": "Install and restart",
-  "updatesWarning": "Chatty will verify the download, then close all chat windows and restart. Save any unsent drafts first.",
+  "updatesWarning": "Download the Windows installer from GitHub Releases. Close Chatty before running it.",
   "winClose": "Close window",
   "winMin": "Minimize window",
   "winMax": "Maximize window",
-  "winRestore": "Restore window"
+  "winRestore": "Restore window",
+  "updatesOpen": "Open GitHub Releases",
+  "updatesOpenFailed": "Could not open your browser. Try again."
 }

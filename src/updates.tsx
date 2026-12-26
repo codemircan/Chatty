@@ -6,7 +6,7 @@ export function Updates() {
   const [state, setState] = createSignal("updatesCheck");
   const [version, setVersion] = createSignal("");
   const [confirm, setConfirm] = createSignal(false);
-  const busy = () => ["updatesChecking", "updatesInstalling"].includes(state());
+  const [failed, setFailed] = createSignal(false);
   let running = false;
   async function check(manual = false) {
     if (running || confirm()) return;
@@ -24,16 +24,15 @@ export function Updates() {
       running = false;
     }
   }
-  async function install() {
-    if (running || !version()) return;
+  async function openRelease() {
+    if (running) return;
     running = true;
-    setConfirm(false);
-    setState("updatesInstalling");
+    setFailed(false);
     try {
-      await invoke("install_update", { version: version() });
+      await invoke("open_releases");
+      setConfirm(false);
     } catch {
-      setVersion("");
-      setState("updatesFailed");
+      setFailed(true);
     } finally {
       running = false;
     }
@@ -50,7 +49,7 @@ export function Updates() {
       <button
         class="updateLink"
         classList={{ available: !!version() }}
-        disabled={busy()}
+        disabled={state() === "updatesChecking"}
         onClick={() => (version() ? setConfirm(true) : void check(true))}
       >
         {i18n.t(state())} {version()}
@@ -70,14 +69,17 @@ export function Updates() {
               {i18n.t("updatesAvailable")} {version()}
             </h2>
             <p>{i18n.t("updatesWarning")}</p>
+            <Show when={failed()}>
+              <p role="alert">{i18n.t("updatesOpenFailed")}</p>
+            </Show>
             <button
               ref={(el) => queueMicrotask(() => el.focus())}
               onClick={() => setConfirm(false)}
             >
               {i18n.t("updatesLater")}
             </button>
-            <button class="available" onClick={() => void install()}>
-              {i18n.t("updatesInstall")}
+            <button class="available" onClick={() => void openRelease()}>
+              {i18n.t("updatesOpen")}
             </button>
           </div>
         </div>

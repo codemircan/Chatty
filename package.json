@@ -1,6 +1,6 @@
 {
   "name": "chatty",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "A lightweight Windows desktop chat client for Kick",
   "type": "module",
   "scripts": {
@@ -10,8 +10,7 @@
     "serve": "vite preview",
     "tauri": "tauri",
     "test": "pnpm build && node --test proxy/server.test.mjs && cargo test --locked --manifest-path src-tauri/Cargo.toml --lib && pnpm exec playwright test && node tests/native.mjs",
-    "release:windows": "pnpm test && pwsh -NoProfile -File scripts/release.ps1 -UpdaterOnly",
-    "release:authenticode": "pnpm test && pwsh -NoProfile -File scripts/release.ps1 -Thumbprint"
+    "release:windows": "pnpm test && pnpm tauri build && node tests/package.mjs"
   },
   "license": "SEE LICENSE IN LICENSE",
   "dependencies": {
