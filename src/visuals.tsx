@@ -43,7 +43,8 @@ const emotes = pref("showEmotes", true),
   ),
   badges = pref("showBadges", true),
   styles = pref("styles", false);
-const previews = pref("linkPreviews", true);
+const previews = pref("linkPreviews", true),
+  xMedia = pref("xMedia", true);
 const compact = pref("compactChat", false),
   large = pref("largeText", false);
 function syncAppearance() {
@@ -97,7 +98,16 @@ export function VisualSettings() {
               </button>
             </h2>
             <For
-              each={[compact, large, emotes, motion, badges, styles, previews]}
+              each={[
+                compact,
+                large,
+                emotes,
+                motion,
+                badges,
+                styles,
+                previews,
+                xMedia,
+              ]}
             >
               {(item) => (
                 <label>

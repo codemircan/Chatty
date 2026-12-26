@@ -1,6 +1,6 @@
 [package]
 name = "chatty"
-version = "0.1.3"
+version = "0.1.4"
 description = "Kick chat client"
 authors = ["Chatty contributors"]
 edition = "2024"

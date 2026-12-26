@@ -42,6 +42,10 @@ Rust fetches allowlisted image URLs on demand. The image cache uses up to 16 MiB
 
 Blue web links open in the system browser. Hover over a link or focus it with the keyboard for 400 ms to preview the domain, page title, summary and thumbnail when available. Press Escape or move away to dismiss the card. Some sites block previews or omit metadata.
 
+For YouTube watch, Shorts, live, embed and `youtu.be` links, Chatty requests the title and channel from YouTube oEmbed and a still image from YouTube’s thumbnail host. Only the video ID is used for these requests. Clicking the link preserves the original timestamp and playlist.
+
+Hovering a public X or Twitter post pauses automatic scrolling in that panel while the link is active. Chatty reads the post text through X's oEmbed service. For posts with media, Chatty can send the numeric post ID to FxTwitter and fetch a still image from X's image host. Videos show a cover and duration when available. Click the link to watch in your browser. Disable **X media covers via FxTwitter** in Chat appearance for text-only X previews.
+
 Previews are enabled by default. Turn off **Chat appearance → Link previews on hover** to keep links clickable without requesting previews. Preview requests contact the destination and potentially its redirects and image host, which can see your IP address. Chatty uses a separate client without your Kick login and keeps up to 48 previews per window in memory for reuse within five minutes.
 
 ## Sign in and send messages

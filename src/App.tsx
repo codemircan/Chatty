@@ -1,3 +1,4 @@
+import { PreviewHold } from "./links";
 import { flash, highlight, personal, preferences } from "./highlights";
 import { createMessageActions } from "./messageActions";
 import { draftFor, pruneDrafts } from "./drafts";
@@ -64,13 +65,30 @@ function History(props: {
     () => el,
     () => props.tab,
   );
-  const held = () => paused() || !!actions.menu();
+  const [preview, setPreview] = createSignal<HTMLAnchorElement>();
+  const held = () => paused() || !!actions.menu() || !!preview();
   const rows = createMemo<Line[]>((previous) => {
     const next = incoming();
     if (!held() || !previous.length || !next.length) return next;
     const changed = new Map(props.lines.map((row) => [row.id, row]));
+    const hovering = !!preview();
     return previous
-      .map((row) => changed.get(row.id) ?? row)
+      .map((row) => {
+        const current = changed.get(row.id);
+        // Defer cosmetic replacements while hovering, but apply moderation immediately.
+        if (
+          !current ||
+          (hovering &&
+            current.content === row.content &&
+            !current.filtered &&
+            !current.is_deleted &&
+            !current.ignored &&
+            !row.filtered &&
+            !row.is_deleted)
+        )
+          return row;
+        return current;
+      })
       .filter((row) => !row.ignored);
   }, []);
   const list = createVirtualizer({
@@ -107,88 +125,102 @@ function History(props: {
   });
   onCleanup(() => cancelAnimationFrame(frame));
   return (
-    <div class="timeline">
-      <div
-        class="history"
-        onWheel={(e) => {
-          if (e.deltaY < 0 && el.scrollTop > 0) pause(true);
-        }}
-        onKeyDown={(e) => {
-          if (["ArrowUp", "PageUp", "Home"].includes(e.key) && el.scrollTop > 0)
-            pause(true);
-        }}
-        onScroll={() => {
-          const gap = el.scrollHeight - el.scrollTop - el.clientHeight;
-          if (gap <= 2) pause(false);
-          else if (
-            el.scrollTop < lastTop - 2 &&
-            (el.scrollTop === 0 || el.scrollHeight === lastHeight)
-          )
-            pause(true);
-          lastHeight = el.scrollHeight;
-          lastTop = el.scrollTop;
-        }}
-        ref={el}
-        tabindex="0"
-      >
-        <Show when={rows().length} fallback={<p>{t("empty")}</p>}>
-          <div
-            style={{ height: list.getTotalSize() + "px", position: "relative" }}
-          >
-            <For each={list.getVirtualItems()}>
-              {(item) => {
-                const line = () => rows()[item.index];
-                return (
-                  <Show when={line()}>
-                    <article
-                      tabindex="0"
-                      onContextMenu={(e) => actions.open(e, line())}
-                      onKeyDown={(e) => {
-                        if (
-                          e.target === e.currentTarget &&
-                          (e.key === "ContextMenu" ||
-                            (e.shiftKey && e.key === "F10"))
-                        )
-                          actions.open(e, line());
-                      }}
-                      class={highlight(
-                        props.name,
-                        line(),
-                        props.who ?? username(),
-                      )}
-                      data-index={item.index}
-                      ref={(node) => list.measureElement(node)}
-                      style={{ transform: "translateY(" + item.start + "px)" }}
-                    >
-                      <time>{timestamp(line().created_at)}</time>
-                      <VisualMessage
-                        line={line()}
-                        inspect={() =>
-                          setPanel({ name: props.name, line: line() })
-                        }
-                      />
-                      <actions.Quick line={line()} />
-                    </article>
-                  </Show>
-                );
+    <PreviewHold.Provider
+      value={(a, active) =>
+        setPreview((old) => (active ? a : old === a ? undefined : old))
+      }
+    >
+      <div class="timeline">
+        <div
+          class="history"
+          onWheel={(e) => {
+            if (e.deltaY < 0 && el.scrollTop > 0) pause(true);
+          }}
+          onKeyDown={(e) => {
+            if (
+              ["ArrowUp", "PageUp", "Home"].includes(e.key) &&
+              el.scrollTop > 0
+            )
+              pause(true);
+          }}
+          onScroll={() => {
+            const gap = el.scrollHeight - el.scrollTop - el.clientHeight;
+            if (gap <= 2) pause(false);
+            else if (
+              el.scrollTop < lastTop - 2 &&
+              (el.scrollTop === 0 || el.scrollHeight === lastHeight)
+            )
+              pause(true);
+            lastHeight = el.scrollHeight;
+            lastTop = el.scrollTop;
+          }}
+          ref={el}
+          tabindex="0"
+        >
+          <Show when={rows().length} fallback={<p>{t("empty")}</p>}>
+            <div
+              style={{
+                height: list.getTotalSize() + "px",
+                position: "relative",
               }}
-            </For>
-          </div>
+            >
+              <For each={list.getVirtualItems()}>
+                {(item) => {
+                  const line = createMemo(() => rows()[item.index]);
+                  return (
+                    <Show when={line()}>
+                      <article
+                        tabindex="0"
+                        onContextMenu={(e) => actions.open(e, line())}
+                        onKeyDown={(e) => {
+                          if (
+                            e.target === e.currentTarget &&
+                            (e.key === "ContextMenu" ||
+                              (e.shiftKey && e.key === "F10"))
+                          )
+                            actions.open(e, line());
+                        }}
+                        class={highlight(
+                          props.name,
+                          line(),
+                          props.who ?? username(),
+                        )}
+                        data-index={item.index}
+                        ref={(node) => list.measureElement(node)}
+                        style={{
+                          transform: "translateY(" + item.start + "px)",
+                        }}
+                      >
+                        <time>{timestamp(line().created_at)}</time>
+                        <VisualMessage
+                          line={line()}
+                          inspect={() =>
+                            setPanel({ name: props.name, line: line() })
+                          }
+                        />
+                        <actions.Quick line={line()} />
+                      </article>
+                    </Show>
+                  );
+                }}
+              </For>
+            </div>
+          </Show>
+        </div>
+        <actions.Overlay />
+        <Show when={paused()}>
+          <button
+            class="jump"
+            onClick={() => {
+              pause(false);
+              follow();
+            }}
+          >
+            {t("jumpLive")}
+          </button>
         </Show>
       </div>
-      <actions.Overlay />
-      <Show when={paused()}>
-        <button
-          class="jump"
-          onClick={() => {
-            pause(false);
-            follow();
-          }}
-        >
-          {t("jumpLive")}
-        </button>
-      </Show>
-    </div>
+    </PreviewHold.Provider>
   );
 }
 function applyBatch(

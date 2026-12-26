@@ -1,6 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import {
   createSignal,
+  createContext,
+  useContext,
   onCleanup,
   Show,
   onMount,
@@ -11,19 +13,31 @@ import { Portal } from "solid-js/web";
 import { find } from "linkifyjs";
 import i18n from "i18next";
 
-type Preview = { title: string; description: string; image?: string };
+export const PreviewHold =
+  createContext<(anchor: HTMLAnchorElement, active: boolean) => void>();
+type Preview = {
+  video?: boolean;
+  duration?: number;
+  title: string;
+  description: string;
+  image?: string;
+};
 type Link = { text: string; url: string; host: string };
 const cache = new Map<string, { until: number; response: Promise<Preview> }>();
 function lookup(url: string) {
-  const existing = cache.get(url);
+  const xMedia = localStorage.getItem("xMedia") !== "false";
+  const key = String(xMedia) + url;
+  const existing = cache.get(key);
   if (existing && existing.until > Date.now()) return existing.response;
-  cache.delete(url);
+  cache.delete(key);
   if (cache.size >= 48) cache.delete(cache.keys().next().value!);
-  const response = invoke<Preview>("link_preview", { url }).catch(() => ({
-    title: "",
-    description: "",
-  }));
-  cache.set(url, { until: Date.now() + 300000, response });
+  const response = invoke<Preview>("link_preview", { url, xMedia }).catch(
+    () => {
+      if (cache.get(key)?.response === response) cache.delete(key);
+      return { title: "", description: "" };
+    },
+  );
+  cache.set(key, { until: Date.now() + 300000, response });
   return response;
 }
 
@@ -83,17 +97,33 @@ function Card(p: {
     };
     window.addEventListener("keydown", key);
     window.addEventListener("resize", position);
-    document.addEventListener("scroll", p.hide, true);
+    const scroll = (e: Event) => {
+      if (e.target instanceof Element && e.target.contains(p.anchor))
+        position();
+    };
+    document.addEventListener("scroll", scroll, true);
     onCleanup(() => {
       observer.disconnect();
       window.removeEventListener("keydown", key);
       window.removeEventListener("resize", position);
-      document.removeEventListener("scroll", p.hide, true);
+      document.removeEventListener("scroll", scroll, true);
     });
   });
   return (
     <div ref={box} class="linkCard" role="tooltip">
-      <div class="linkDomain">{p.link.host}</div>
+      <div class="linkDomain">
+        {p.link.host}
+        <Show when={info()?.video}>
+          <span class="videoLabel">
+            ▶ Video{" "}
+            <Show when={info()?.duration}>
+              {(d) =>
+                Math.floor(d() / 60) + ":" + String(d() % 60).padStart(2, "0")
+              }
+            </Show>
+          </span>
+        </Show>
+      </div>
       <Show when={!p.error} fallback={i18n.t("linkError")}>
         <Show when={info()} fallback={i18n.t("linkLoading")}>
           {(data) => (
@@ -122,16 +152,19 @@ function Card(p: {
 }
 function ChatLink(p: { link: Link; enabled: () => boolean }) {
   let anchor!: HTMLAnchorElement;
+  const hold = useContext(PreviewHold);
   const [visible, show] = createSignal(false);
   const [failed, fail] = createSignal(false);
   let timer: number | undefined;
   function hide() {
     clearTimeout(timer);
+    hold?.(anchor, false);
     show(false);
     fail(false);
   }
   function schedule() {
-    if (!p.enabled()) return;
+    if (!p.enabled() || visible()) return;
+    hold?.(anchor, true);
     clearTimeout(timer);
     timer = window.setTimeout(() => show(true), 400);
   }

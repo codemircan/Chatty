@@ -1361,3 +1361,12 @@ article.keyword {
   color: #82f4ac;
   background: #143b2a;
 }
+
+.linkCard .videoLabel {
+  float: right;
+  font-variant-numeric: tabular-nums;
+  color: #9ceebf;
+}
+.linkCard:has(.videoLabel) div[dir] {
+  -webkit-line-clamp: 5;
+}

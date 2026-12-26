@@ -1,6 +1,6 @@
 {
   "name": "chatty",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "description": "A lightweight Windows desktop chat client for Kick",
   "type": "module",
   "scripts": {
