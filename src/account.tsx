@@ -1,3 +1,5 @@
+import { draftFor, saveDraft, pruneDrafts } from "./drafts";
+import type { Tab } from "./dock";
 import { createSignal, Show, onMount, onCleanup } from "solid-js";
 import { invoke } from "@tauri-apps/api/core";
 import i18n from "i18next";
@@ -51,6 +53,7 @@ export function Account() {
   async function logout() {
     try {
       await invoke("logout");
+      pruneDrafts(username(), []);
       setUsername("");
       fail("");
       show(false);
@@ -159,29 +162,46 @@ export function Account() {
     </>
   );
 }
-export function Composer(props: { name: string }) {
-  const [draft, write] = createSignal(""),
-    [busy, wait] = createSignal(false),
-    [error, fail] = createSignal("");
+export function Composer(props: { tab: Tab }) {
+  return (
+    <Show when={username()} keyed>
+      {(user) => (
+        <Show when={props.tab} keyed>
+          {(tab) => <Editor user={user} tab={tab} />}
+        </Show>
+      )}
+    </Show>
+  );
+}
+function Editor(props: { user: string; tab: Tab }) {
+  const { user, tab } = props;
+  const state = draftFor(user, tab);
+  const draft = () => state.text,
+    busy = () => state.busy,
+    error = () => state.error;
+  const write = (text: string) => saveDraft(user, tab, state, text);
   const count = () => Array.from(draft()).length;
   const disabled = () => busy() || !draft().trim() || count() > 500;
   async function send() {
     if (disabled()) return;
     const content = draft();
-    wait(true);
-    fail("");
+    state.busy = true;
+    state.error = "";
     try {
-      await invoke("send_chat", { name: props.name, content });
+      await invoke("send_chat", { name: tab.name, content });
       write("");
     } catch (e) {
-      fail(message(e));
+      state.error = message(e);
     } finally {
-      wait(false);
+      state.busy = false;
     }
   }
   return (
     <Show when={username()}>
       <div class="composer">
+        <Show when={state.unsaved}>
+          <aside role="alert">{t("draftUnsaved")}</aside>
+        </Show>
         <Show when={error()}>
           <aside role="alert">{t(error())}</aside>
         </Show>
@@ -189,7 +209,7 @@ export function Composer(props: { name: string }) {
           <textarea
             rows="1"
             aria-label={t("write")}
-            placeholder={String(i18n.t("writeTo", { channel: props.name }))}
+            placeholder={String(i18n.t("writeTo", { channel: tab.name }))}
             value={draft()}
             disabled={busy()}
             onInput={(e) => write(e.currentTarget.value)}

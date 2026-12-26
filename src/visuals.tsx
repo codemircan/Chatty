@@ -1,3 +1,4 @@
+import { linkedText } from "./links";
 import { createSignal, createEffect, onCleanup, For, Show } from "solid-js";
 import { invoke } from "@tauri-apps/api/core";
 import { createMutable } from "solid-js/store";
@@ -40,6 +41,7 @@ const emotes = pref("showEmotes", true),
   ),
   badges = pref("showBadges", true),
   styles = pref("styles", false);
+const previews = pref("linkPreviews", true);
 const compact = pref("compactChat", false),
   large = pref("largeText", false);
 function syncAppearance() {
@@ -92,7 +94,9 @@ export function VisualSettings() {
                 ×
               </button>
             </h2>
-            <For each={[compact, large, emotes, motion, badges, styles]}>
+            <For
+              each={[compact, large, emotes, motion, badges, styles, previews]}
+            >
               {(item) => (
                 <label>
                   {i18n.t(item.key)}
@@ -255,10 +259,18 @@ export function VisualMessage(p: { line: VisualLine; inspect: () => void }) {
             </em>
           }
         >
-          <Show when={p.line.parts?.length} fallback={p.line.content}>
+          <Show
+            when={p.line.parts?.length}
+            fallback={linkedText(p.line.content, previews.value)}
+          >
             <For each={p.line.parts}>
               {(part) => (
-                <Show when={part.url && emotes.value()} fallback={part.text}>
+                <Show
+                  when={part.url && emotes.value()}
+                  fallback={
+                    part.url ? part.text : linkedText(part.text, previews.value)
+                  }
+                >
                   <Icon url={part.url!} name={part.text} source={part.source} />
                 </Show>
               )}

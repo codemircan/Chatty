@@ -1,3 +1,5 @@
+import { createMessageActions } from "./messageActions";
+import { draftFor, pruneDrafts } from "./drafts";
 import { Titlebar } from "./Titlebar";
 import { Updates } from "./updates";
 import { ArchiveIndicator, Library, surface, display } from "./library";
@@ -46,13 +48,20 @@ function timestamp(value: string) {
   const ms = Date.parse(value);
   return Number.isFinite(ms) ? time.format(ms) : "—";
 }
-function History(props: { name: string; lines: Line[] }) {
+function History(props: { name: string; lines: Line[]; detached?: boolean }) {
   let el!: HTMLDivElement;
   const [paused, pause] = createSignal(false);
   const incoming = createMemo(() => props.lines);
+  const actions = createMessageActions(
+    props.name,
+    incoming,
+    () => el,
+    !props.detached,
+  );
+  const held = () => paused() || !!actions.menu();
   const rows = createMemo<Line[]>((previous) => {
     const next = incoming();
-    if (!paused() || !previous.length || !next.length) return next;
+    if (!held() || !previous.length || !next.length) return next;
     const changed = new Map(next.map((row) => [row.id, row]));
     return previous.map((row) => changed.get(row.id) ?? row);
   }, []);
@@ -68,10 +77,10 @@ function History(props: { name: string; lines: Line[] }) {
     lastTop = 0,
     lastHeight = 0;
   function follow() {
-    if (frame || paused()) return;
+    if (frame || held()) return;
     frame = requestAnimationFrame(() => {
       frame = 0;
-      if (!paused()) {
+      if (!held()) {
         el.scrollTop = el.scrollHeight;
         lastTop = el.scrollTop;
         lastHeight = el.scrollHeight;
@@ -124,6 +133,16 @@ function History(props: { name: string; lines: Line[] }) {
                 return (
                   <Show when={line()}>
                     <article
+                      tabindex="0"
+                      onContextMenu={(e) => actions.open(e, line())}
+                      onKeyDown={(e) => {
+                        if (
+                          e.target === e.currentTarget &&
+                          (e.key === "ContextMenu" ||
+                            (e.shiftKey && e.key === "F10"))
+                        )
+                          actions.open(e, line());
+                      }}
                       data-index={item.index}
                       ref={(node) => list.measureElement(node)}
                       style={{ transform: "translateY(" + item.start + "px)" }}
@@ -135,6 +154,7 @@ function History(props: { name: string; lines: Line[] }) {
                           setPanel({ name: props.name, line: line() })
                         }
                       />
+                      <actions.Quick line={line()} />
                     </article>
                   </Show>
                 );
@@ -143,6 +163,7 @@ function History(props: { name: string; lines: Line[] }) {
           </div>
         </Show>
       </div>
+      <actions.Overlay />
       <Show when={paused()}>
         <button
           class="jump"
@@ -190,7 +211,7 @@ function Detached(p: { name: string }) {
   return (
     <main class="detached">
       <Titlebar channel={p.name} status={status()} />
-      <History name={p.name} lines={rows()} />
+      <History detached name={p.name} lines={rows()} />
       <Drawer
         lines={() => rows()}
         patch={(_, fn) => setRows((old) => old.map(fn))}
@@ -333,7 +354,14 @@ export default function App() {
         ? g
         : (d.groups.find((a) => a.tabs.some((b) => b.name === name)) ?? g);
       if (!dest.tabs.some((t) => t.name === name)) {
-        dest.tabs.push(tab ?? { name, label: "", pinned: false });
+        dest.tabs.push(
+          tab ?? {
+            draftId: crypto.randomUUID(),
+            name,
+            label: "",
+            pinned: false,
+          },
+        );
         sort(dest);
       }
       if (dest !== g && !g.active && g.tabs.length) g.active = g.tabs[0].name;
@@ -374,6 +402,10 @@ export default function App() {
     await restoreRooms(names);
     loading(false);
   });
+  createEffect(() => {
+    const user = username();
+    if (user && ready()) pruneDrafts(user, [...all(), ...closed]);
+  });
   const [resizing, setResizing] = createSignal(false);
   let previous = "";
   let saves = Promise.resolve();
@@ -397,6 +429,10 @@ export default function App() {
     if (busy()) return;
     const pos = g.tabs.indexOf(t);
     if (pos < 0) return;
+    if (closing) {
+      closed.push({ ...t });
+      if (closed.length > 32) closed.shift();
+    }
     g.tabs.splice(pos, 1);
     if (g.active === t.name)
       activate(g, g.tabs[Math.min(pos, g.tabs.length - 1)]?.name ?? "");
@@ -406,8 +442,6 @@ export default function App() {
       d.focus = focused().id;
     }
     if (closing) {
-      closed.push({ ...t });
-      if (closed.length > 32) closed.shift();
       if (!all().some((x) => x.name === t.name)) {
         streams.delete(t.name);
         forgetTools(t.name);
@@ -446,12 +480,14 @@ export default function App() {
       setMenu();
     });
   }
-  function split(g: Group, t: Tab, edge: string) {
+  function split(g: Group, t: Tab, edge: string, moving = false) {
     if (d.groups.length >= 12) {
       fail("panels");
       return;
     }
-    const a = group([{ ...t }]),
+    const a = group([
+        { ...t, draftId: moving ? t.draftId : crypto.randomUUID() },
+      ]),
       before = edge === "left" || edge === "top";
     d.tree = replace(d.tree, g.id, {
       axis: edge === "left" || edge === "right" ? "x" : "y",
@@ -493,7 +529,7 @@ export default function App() {
     batch(() => {
       if (edge !== "center") {
         if (d.groups.length >= 12) return fail("panels");
-        split(g, t, edge);
+        split(g, t, edge, g !== src || src.tabs.length > 1);
         const target = d.focus;
         if (g !== src || src.tabs.length > 1) remove(src, t, false);
         d.focus = target;
@@ -735,6 +771,19 @@ export default function App() {
                               <Show when={broadcast[tab.name]}>
                                 <small title={t("broadcast")}>● </small>
                               </Show>
+                              <Show
+                                when={
+                                  username() && draftFor(username(), tab).text
+                                }
+                              >
+                                <span
+                                  class="draftMark"
+                                  title={t("draftSaved")}
+                                  aria-hidden="true"
+                                >
+                                  ✎
+                                </span>
+                              </Show>
                               {tab.label || tab.name}
                               <Show when={mentions[key(g, tab.name)]}> @</Show>
                               <Show when={unread[key(g, tab.name)]}>
@@ -866,7 +915,7 @@ export default function App() {
                                 : (tabs()[name] ?? [])
                             }
                           />
-                          <Composer name={name} />
+                          <Composer tab={current()!} />
                         </>
                       )}
                     </Show>

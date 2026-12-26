@@ -949,3 +949,154 @@ bdi {
     transition: none;
   }
 }
+.chatLink {
+  color: #65b6ff;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+  unicode-bidi: isolate;
+}
+.chatLink:hover,
+.chatLink:focus-visible {
+  color: #9cd4ff;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.linkCard {
+  position: fixed;
+  z-index: 100;
+  pointer-events: none;
+  width: min(330px, calc(100vw - 16px));
+  max-height: calc(100vh - 16px);
+  overflow: hidden;
+  border: 1px solid #3a4553;
+  border-radius: 12px;
+  background: #1a1f26;
+  box-shadow: 0 10px 34px #0009;
+  color: #b5c1ce;
+  font-size: 13px;
+  line-height: 1.42;
+  padding: 13px;
+  overflow-wrap: anywhere;
+}
+.linkCard .linkDomain {
+  color: #81c6ff;
+  font-size: 12px;
+  font-weight: 650;
+  margin-bottom: 6px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.linkCard img {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: min(145px, 35vh);
+  object-fit: contain;
+  background: #101318;
+  border-radius: 7px;
+  margin: 8px 0;
+}
+.linkCard b,
+.linkCard div[dir] {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+.linkCard b {
+  color: #f1f5fa;
+  font-size: 15px;
+  margin-bottom: 4px;
+  -webkit-line-clamp: 2;
+}
+.linkCard small {
+  display: block;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  margin-top: 8px;
+  color: #92a2b6;
+  font-size: 11px;
+}
+.draftMark {
+  color: #ffca71;
+  margin-right: 5px;
+  font-size: 14px;
+}
+.msgQuick {
+  display: none;
+  position: absolute;
+  z-index: 1;
+  right: 7px;
+  top: 1px;
+  background: #21262e;
+  border: 1px solid #39434d;
+  border-radius: 8px;
+  box-shadow: 0 2px 9px #0005;
+}
+article:hover .msgQuick,
+article:focus-within .msgQuick {
+  display: flex;
+}
+.msgQuick button {
+  color: #c0cad6;
+  display: grid;
+  place-items: center;
+  width: 29px;
+  height: 27px;
+  font-size: 13px;
+  line-height: 1;
+  padding: 0;
+}
+.msgQuick button:hover,
+.msgMenu button:hover,
+.msgMenu button:focus-visible {
+  color: #79f6ae;
+  background: #293a35;
+}
+.msgMenu {
+  position: fixed;
+  z-index: 110;
+  display: grid;
+  max-height: calc(100vh - 10px);
+  overflow: auto;
+  width: min(220px, calc(100vw - 10px));
+  padding: 5px;
+  border: 1px solid #39434d;
+  background: #1e232a;
+  border-radius: 11px;
+  box-shadow: 0 10px 32px #0008;
+  font-size: 14px;
+}
+.msgMenu > div {
+  font-weight: 600;
+  color: #85e5bb;
+  border-bottom: 1px solid #343c45;
+  margin: 0 6px 4px;
+  padding: 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.msgMenu button {
+  text-align: left;
+  padding: 7px 11px;
+}
+.msgNotice {
+  position: absolute;
+  bottom: 10px;
+  align-self: center;
+  background: #212933;
+  color: #e5f5ed;
+  border: 1px solid #40554d;
+  padding: 7px 13px;
+  border-radius: 10px;
+  box-shadow: 0 4px 18px #0006;
+  font-size: 13px;
+  pointer-events: none;
+  z-index: 3;
+}
+.compact .msgQuick button {
+  height: 21px;
+}

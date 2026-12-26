@@ -33,13 +33,19 @@ The versioned layout.json file in the application config directory contains chan
 
 ## Chat appearance
 
-Open the half-circle button in the top toolbar. Emotes, animated images and chat badges can be toggled independently. Reduced motion is respected on first launch. Preferences are persisted in WebView local storage. Disabling rendering does not disable catalog updates.
+Open **Chat appearance** in the top toolbar. Emotes, animated images and chat badges can be toggled independently. Reduced motion is respected on first launch. Preferences are persisted in WebView local storage. Disabling rendering does not disable catalog updates.
 
 Kick markers and Kick badges are parsed locally. Global 7TV, BetterTTV and FrankerFaceZ catalogs load in the background along with the 7TV set for the channel owner. A 7TV channel alias takes priority over global 7TV, BTTV and FFZ codes. Chatty does not assume that Kick and Twitch accounts with the same name belong to the same person.
 
 7TV paints and badges are off by default. Enabling them sends batches of public Kick sender IDs for rendered rows to 7TV. Only IDs are used for these profile queries. Gradient and image paints are supported. Advanced compositing and shadows are not implemented.
 
 Rust fetches allowlisted image URLs on demand. The image cache uses up to 16 MiB of encoded bytes in memory and targets 128 MiB on disk with periodic pruning and a seven-day expiry. This does not include decoded WebView textures. Unsupported images fall back to text. The optional provider_assets integration test relies on current public catalogs and the cosmetics selected by the test account.
+
+## Chat links
+
+Blue web links open in the system browser. Hover over a link or focus it with the keyboard for 400 ms to preview the domain, page title, summary and thumbnail when available. Press Escape or move away to dismiss the card. Some sites block previews or omit metadata.
+
+Previews are enabled by default. Turn off **Chat appearance → Link previews on hover** to keep links clickable without requesting previews. Preview requests contact the destination and potentially its redirects and image host, which can see your IP address. Chatty uses a separate client without your Kick login and keeps up to 48 previews per window in memory for reuse within five minutes.
 
 ## Sign in and send messages
 
@@ -49,7 +55,14 @@ Anonymous reading remains available. For personal use, register an application i
 
 Click Sign in, enter your own developer Client ID and Client secret locally, then select Continue with Kick. Never paste a Kick password or tokens into Chatty. Complete consent in the system browser within three minutes and return to the desktop window. The loopback listener binds only to 127.0.0.1. Chatty requests user:read and chat:write. The app secret and refresh token are stored in Windows Credential Manager. The access token stays in memory. Signing out removes local credentials. For remote revocation, remove the application's access in Kick.
 
-Enter sends the current panel's message. Shift+Enter inserts a newline. Only an accepted response clears the composer. Check chat before retrying uncertain deliveries. Switching tabs or closing a panel discards the current composer draft.
+Enter sends the current panel's message. Shift+Enter inserts a newline. Only an accepted response clears the composer. Check chat before retrying uncertain deliveries.
+## Drafts and message actions
+
+Each tab has its own draft, even when two panels display the same channel. A pencil marks unsent text. Chatty saves drafts as plain text in local WebView storage, separated by account and tab. They stay out of the layout and chat archive. Reopening the app restores drafts for open tabs. Use Ctrl+Shift+T to recover recently closed tabs during the same session. Signing out clears this account's drafts. If storage is unavailable, drafts remain in memory only.
+
+Hover over a message to copy it, mention the sender or open more actions. Right-click a message or focus it and press Shift+F10 to copy the message or username, inspect the sender, or insert a mention or quote. Right-click a link to copy its address. Arrow keys navigate the menu and Escape dismisses it.
+
+Copying uses readable emote names. Hidden and deleted messages have no actions. Mentions and quotes insert editable text into the signed-in panel's draft. They never send automatically or create a threaded Kick reply. Detached windows support copying and inspection only.
 
 ## Optional self-hosted OAuth proxy
 

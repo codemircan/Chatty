@@ -7,7 +7,8 @@ test.beforeEach(async ({ page }) => {
         transformCallback: () => 1,
         invoke: async (cmd: string, args: { input: string }) => {
           if (cmd === "check_update") return null;
-          if (cmd === "account") return { name: null, managed: false };
+          if (cmd === "account")
+            return { name: sessionStorage.getItem("testUser"), managed: false };
           if (cmd === "login") return "Viewer";
           if (cmd === "logout") return;
           if (cmd === "send_chat") {
@@ -650,4 +651,230 @@ test("popout attaches to existing chat without a new watch", async ({
     }),
   );
   await expect(p.getByText("Message deleted")).toBeVisible();
+});
+
+async function asViewer(p: Page) {
+  await p.evaluate(() => sessionStorage.setItem("testUser", "Viewer"));
+  await p.reload();
+  await expect(btn(p, "Viewer")).toBeVisible();
+}
+async function mockClipboard(p: Page) {
+  await p.evaluate(() =>
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: {
+        writeText: async (text: string) => {
+          (window as any).copied = text;
+        },
+      },
+    }),
+  );
+}
+test("context menu copies text and sender, supports keyboard dismissal and opens user card", async ({
+  page: p,
+}) => {
+  await enter(p, "demo-room");
+  await mockClipboard(p);
+  const row = p.locator("article").first();
+  const menu = p.getByRole("menu");
+  await row.click({ button: "right" });
+  await expect(menu).toBeVisible();
+  await expect(menu.getByText("Mention user")).toHaveCount(0);
+  await menu.getByText("Copy message").click();
+  await expect(p.getByText("Copied to clipboard")).toBeVisible();
+  expect(await p.evaluate(() => (window as any).copied)).toBe(
+    "1 / 0 Türkçe 🎉 <script>",
+  );
+  await row.focus();
+  await row.press("Shift+F10");
+  await p.keyboard.press("ArrowDown");
+  await p.keyboard.press("Enter");
+  expect(await p.evaluate(() => (window as any).copied)).toBe("Alice");
+  await row.hover();
+  await btn(p, "Message actions").click();
+  await p.keyboard.press("Escape");
+  await expect(menu).toHaveCount(0);
+  await row.click({ button: "right" });
+  await menu.getByText("View user card").click();
+  await expect(p.locator(".tools")).toBeVisible();
+});
+test("link address and correct target during live chat, hide actions on deletion", async ({
+  page: p,
+}) => {
+  await enter(p, "demo-room");
+  await mockClipboard(p);
+  await p.evaluate(() =>
+    (window as any).pushUpdate({
+      status: "live",
+      lines: [
+        {
+          id: "url",
+          content: "go https://example.org/path?q=2",
+          sender: { username: "Bob" },
+          created_at: new Date().toISOString(),
+        },
+      ],
+    }),
+  );
+  const link = p.locator("article a");
+  await link.click({ button: "right" });
+  await p.getByRole("menuitem", { name: "Copy link address" }).click();
+  expect(await p.evaluate(() => (window as any).copied)).toBe(
+    "https://example.org/path?q=2",
+  );
+  await link.click({ button: "right" });
+  await p.evaluate(() =>
+    (window as any).pushUpdate({
+      status: "live",
+      lines: [{ id: "url", is_deleted: true }],
+    }),
+  );
+  await expect(p.getByRole("menu")).toHaveCount(0);
+  await p.getByText("Message deleted").click({ button: "right" });
+  await expect(p.getByRole("menu")).toHaveCount(0);
+  await expect(p.locator("article").last().locator(".msgQuick")).toHaveCount(0);
+});
+test("hover actions and quoting edit only the originating tab without sending", async ({
+  page: p,
+}) => {
+  await asViewer(p);
+  await enter(p, "demo-room");
+  await btn(p, "Tab actions").click();
+  await btn(p, "Split right").click();
+  const panel = p.locator("section").last(),
+    box = panel.locator("textarea");
+  await box.fill("Hello");
+  await panel.locator("article").hover();
+  await panel.getByRole("button", { name: "Mention user" }).click();
+  await expect(box).toHaveValue("Hello @Alice ");
+  await panel.locator("article").click({ button: "right" });
+  await p.screenshot({ path: "test-results/actions.png" });
+  await p.getByRole("menuitem", { name: "Quote in draft" }).click();
+  await expect(box).toHaveValue(
+    "Hello @Alice \n> @Alice: 1 / 0 Türkçe 🎉 <script>\n",
+  );
+  await expect(p.locator("textarea").first()).toHaveValue("");
+  expect(await p.evaluate(() => (window as any).sent)).toBeUndefined();
+});
+test("separate drafts survive tabs, close and reopen, reload and logout clears storage", async ({
+  page: p,
+}) => {
+  await asViewer(p);
+  await enter(p, "one");
+  const box = p.getByLabel("Chat message");
+  await box.fill("first draft 🎉");
+  await btn(p, "New channel").click();
+  await enter(p, "two");
+  await expect(box).toHaveValue("");
+  await box.fill("second");
+  await btn(p, "one").click();
+  await expect(box).toHaveValue("first draft 🎉");
+  await p.keyboard.press("Control+w");
+  await expect(box).toHaveValue("second");
+  await p.keyboard.press("Control+Shift+t");
+  await expect(box).toHaveValue("first draft 🎉");
+  await p.reload();
+  await expect(box).toHaveValue("first draft 🎉");
+  await btn(p, "two").click();
+  await expect(box).toHaveValue("second");
+  await box.press("Enter");
+  await expect(box).toHaveValue("");
+  await p.reload();
+  await expect(box).toHaveValue("");
+  await btn(p, "one").click();
+  await expect(box).toHaveValue("first draft 🎉");
+  await btn(p, "Viewer").click();
+  await btn(p, "Sign out on this device").click();
+  await expect(box).toHaveCount(0);
+  expect(
+    await p.evaluate(() =>
+      Object.keys(localStorage).filter((k) => k.startsWith("chatty.draft.")),
+    ),
+  ).toEqual([]);
+});
+test("split tabs for one channel keep independent drafts across reload", async ({
+  page: p,
+}) => {
+  await asViewer(p);
+  await enter(p, "one");
+  await p.locator("textarea").fill("left");
+  await btn(p, "Tab actions").click();
+  await btn(p, "Split right").click();
+  await expect(p.locator("textarea").last()).toHaveValue("");
+  await p.locator("textarea").last().fill("right");
+  await p.reload();
+  await expect(p.locator("textarea").first()).toHaveValue("left");
+  await expect(p.locator("textarea").last()).toHaveValue("right");
+  await p.evaluate(() => sessionStorage.setItem("testUser", "Other"));
+  await p.reload();
+  await expect(p.locator("textarea").first()).toHaveValue("");
+  await expect(p.locator("textarea").last()).toHaveValue("");
+});
+test("quick copy handles denial, then copies visual emote text", async ({
+  page: p,
+}) => {
+  await enter(p, "one");
+  await p.evaluate(() => {
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: {
+        writeText: async () => {
+          throw Error("denied");
+        },
+      },
+    });
+    (window as any).pushUpdate({
+      status: "live",
+      lines: [
+        {
+          id: "e",
+          content: "hello [emote:123:Wave]",
+          sender: { username: "Bob" },
+          created_at: new Date().toISOString(),
+          parts: [
+            { text: "hello " },
+            {
+              text: "Wave",
+              source: "Kick",
+              url: "https://files.kick.com/emotes/123/fullsize",
+            },
+          ],
+        },
+      ],
+    });
+  });
+  const row = p.locator("article").last();
+  await row.hover();
+  await row.getByRole("button", { name: "Copy message" }).click();
+  await expect(p.getByText("Could not copy to clipboard")).toBeVisible();
+  await mockClipboard(p);
+  await row.getByRole("button", { name: "Copy message" }).click();
+  await expect(p.getByText("Copied to clipboard")).toBeVisible();
+  expect(await p.evaluate(() => (window as any).copied)).toBe("hello Wave");
+});
+test("switching tabs during send clears only the accepted draft and preserves rejected text", async ({
+  page: p,
+}) => {
+  await asViewer(p);
+  await enter(p, "one");
+  const box = p.getByLabel("Chat message");
+  await box.fill("keep");
+  await btn(p, "New channel").click();
+  await enter(p, "two");
+  await box.fill("sent");
+  await box.press("Enter");
+  await btn(p, "one").click();
+  await expect(box).toHaveValue("keep");
+  await btn(p, "two").click();
+  await expect(box).toHaveValue("");
+  await box.fill("blocked");
+  await box.press("Enter");
+  await btn(p, "one").click();
+  await btn(p, "two").click();
+  await expect(p.getByRole("alert")).toContainText("Too many");
+  await p.reload();
+  await expect(box).toHaveValue("blocked");
+  expect(await p.evaluate(() => localStorage.getItem("layout"))).not.toContain(
+    "blocked",
+  );
 });

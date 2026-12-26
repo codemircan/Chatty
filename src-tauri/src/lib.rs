@@ -4,6 +4,7 @@ mod windows;
 use tauri::Manager;
 mod auth;
 mod emotes;
+mod links;
 mod live;
 mod media;
 mod studio;
@@ -345,6 +346,8 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            links::link_preview,
+            links::open_chat_link,
             updates::check_update,
             updates::open_releases,
             archive::archive_settings,

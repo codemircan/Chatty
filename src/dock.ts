@@ -1,4 +1,9 @@
-export type Tab = { name: string; label: string; pinned: boolean };
+export type Tab = {
+  draftId: string;
+  name: string;
+  label: string;
+  pinned: boolean;
+};
 export type Group = {
   mentionsOnly?: boolean;
   id: string;
@@ -52,19 +57,28 @@ export function restore(raw: string): Layout {
   }
   visit(d.tree);
   check(!ids.size);
+  const draftIds = new Set<string>();
   for (const g of d.groups) {
     check(
       Array.isArray(g.tabs) &&
         g.tabs.length <= 32 &&
         new Set(g.tabs.map((t) => t.name)).size === g.tabs.length,
     );
-    for (const t of g.tabs)
+    for (const t of g.tabs) {
       check(
         typeof t.name === "string" &&
           /^[a-z0-9_-]{1,64}$/.test(t.name) &&
           typeof t.label === "string" &&
           typeof t.pinned === "boolean",
       );
+      if (
+        typeof t.draftId !== "string" ||
+        !/^[a-f0-9-]{36}$/.test(t.draftId) ||
+        draftIds.has(t.draftId)
+      )
+        t.draftId = crypto.randomUUID();
+      draftIds.add(t.draftId);
+    }
     check(
       !g.active ? g.active === "" : g.tabs.some((t) => t.name === g.active),
     );
@@ -139,13 +153,17 @@ export function preset(d: Layout, mode: string): Layout {
   };
   if (mode === "readerLayout") return result;
   const selected = tabs.find((t) => t.name === main.active);
-  const mentions = group(selected ? [{ ...selected }] : []);
+  const mentions = group(
+    selected ? [{ ...selected, draftId: crypto.randomUUID() }] : [],
+  );
   mentions.mentionsOnly = true;
   result.groups.push(mentions);
   let side: Tree = mentions.id;
   if (mode === "hostLayout") {
     const other = tabs.find((t) => t !== selected);
-    const guest = group(other ? [{ ...other }] : []);
+    const guest = group(
+      other ? [{ ...other, draftId: crypto.randomUUID() }] : [],
+    );
     result.groups.push(guest);
     side = { axis: "y", ratio: 0.5, a: mentions.id, b: guest.id };
   }
