@@ -1,3 +1,4 @@
+import { Titlebar } from "./Titlebar";
 import { Updates } from "./updates";
 import { ArchiveIndicator, Library, surface, display } from "./library";
 import { preset, type Layout } from "./dock";
@@ -64,7 +65,8 @@ function History(props: { name: string; lines: Line[] }) {
     overscan: 6,
   });
   let frame = 0,
-    lastTop = 0;
+    lastTop = 0,
+    lastHeight = 0;
   function follow() {
     if (frame || paused()) return;
     frame = requestAnimationFrame(() => {
@@ -72,6 +74,7 @@ function History(props: { name: string; lines: Line[] }) {
       if (!paused()) {
         el.scrollTop = el.scrollHeight;
         lastTop = el.scrollTop;
+        lastHeight = el.scrollHeight;
       }
     });
   }
@@ -90,10 +93,22 @@ function History(props: { name: string; lines: Line[] }) {
     <div class="timeline">
       <div
         class="history"
+        onWheel={(e) => {
+          if (e.deltaY < 0 && el.scrollTop > 0) pause(true);
+        }}
+        onKeyDown={(e) => {
+          if (["ArrowUp", "PageUp", "Home"].includes(e.key) && el.scrollTop > 0)
+            pause(true);
+        }}
         onScroll={() => {
           const gap = el.scrollHeight - el.scrollTop - el.clientHeight;
           if (gap <= 2) pause(false);
-          else if (el.scrollTop < lastTop - 2) pause(true);
+          else if (
+            el.scrollTop < lastTop - 2 &&
+            (el.scrollTop === 0 || el.scrollHeight === lastHeight)
+          )
+            pause(true);
+          lastHeight = el.scrollHeight;
           lastTop = el.scrollTop;
         }}
         ref={el}
@@ -174,10 +189,7 @@ function Detached(p: { name: string }) {
   });
   return (
     <main class="detached">
-      <header>
-        <b>#{p.name}</b>
-        <span>{t(status())}</span>
-      </header>
+      <Titlebar channel={p.name} status={status()} />
       <History name={p.name} lines={rows()} />
       <Drawer
         lines={() => rows()}
@@ -625,11 +637,8 @@ export default function App() {
   }
   return (
     <main onPointerDown={() => setMenu()}>
+      <Titlebar />
       <header class="top">
-        <strong>
-          <i />
-          {t("brand")}
-        </strong>
         <div class="utilities">
           <For each={["messages", "archive", "layouts"]}>
             {(key, i) => (
@@ -793,7 +802,13 @@ export default function App() {
                             );
                           }}
                         >
-                          <i />
+                          <img
+                            class="welcomeLogo"
+                            src="/chatty.svg"
+                            width="76"
+                            height="76"
+                            alt=""
+                          />
                           <h1>{t("headline")}</h1>
                           <p>{t("hint")}</p>
                           <input

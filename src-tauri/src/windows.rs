@@ -75,6 +75,7 @@ pub async fn popout(
         &label,
         WebviewUrl::App(format!("index.html?chat={name}").into()),
     )
+    .decorations(false)
     .visible(!cfg!(test))
     .title(format!("Chatty · {name}"))
     .inner_size(440., 680.)
@@ -215,7 +216,26 @@ fn native_popout() {
                         .get("sample")
                         .is_some_and(|b| b.views.extra.values().any(Option::is_some));
                     if subscribed {
-                        handle.exit(0);
+                        let Some(view) = handle.webview_windows().into_values().next() else {
+                            handle.exit(4);
+                            return;
+                        };
+                        if view.is_decorated().unwrap_or(true)
+                            || view
+                                .eval("document.querySelector('.windowControls .quit').click()")
+                                .is_err()
+                        {
+                            handle.exit(5);
+                            return;
+                        }
+                        for _ in 0..40 {
+                            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                            if handle.webview_windows().is_empty() {
+                                handle.exit(0);
+                                return;
+                            }
+                        }
+                        handle.exit(6);
                         return;
                     }
                 }

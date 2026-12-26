@@ -15,8 +15,7 @@ main {
 }
 nav,
 nav div,
-header,
-strong {
+header {
   display: flex;
   align-items: center;
   flex-shrink: 0;
@@ -32,30 +31,8 @@ nav {
   overflow: auto;
   min-height: 52px;
 }
-strong {
-  padding: 0 21px;
-  color: white;
-  gap: 9px;
-  font-size: 17px;
-}
-i {
-  display: block;
-  background: #67f596;
-  width: 1.2em;
-  height: 1.05em;
-  border-radius: 32% 32% 32% 6%;
-  position: relative;
-}
-i:after {
-  content: "";
-  position: absolute;
-  inset: 38% 23%;
-  background: #121914;
-  border-radius: 5px;
-}
-form i {
-  font-size: 37px;
-  margin: 0 auto 22px;
+.welcomeLogo {
+  margin: 0 auto 17px;
 }
 button {
   cursor: pointer;
@@ -163,8 +140,8 @@ footer {
   font-size: 12px;
 }
 .top {
-  height: 46px;
-  padding: 0 12px 0 0;
+  height: 42px;
+  padding: 0 12px 4px 8px;
   background: #111315;
 }
 .top button {
@@ -729,6 +706,7 @@ bdi {
   margin: 4px 0 8px;
 }
 .plan i {
+  display: block;
   height: 100%;
   width: 100%;
   border-radius: 4px;
@@ -755,16 +733,7 @@ bdi {
   max-height: 95vh;
   overflow: auto;
 }
-.detached header {
-  display: flex;
-  gap: 12px;
-  padding: 14px;
-}
-.detached header b {
-  color: #8be2b6;
-}
 @media (max-width: 660px) {
-  .top strong,
   .top kbd {
     display: none;
   }
@@ -855,9 +824,7 @@ bdi {
   time {
     margin-right: 6px;
   }
-  strong {
-    padding-inline: 12px;
-  }
+
   .body header {
     gap: 8px;
     padding-inline: 10px;
@@ -879,4 +846,106 @@ bdi {
 .updateDialog .available,
 .updateLink.available {
   color: #67f596;
+}
+.titlebar {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 9px;
+  height: 38px;
+  padding: 0 8px 0 15px;
+  background: #111315;
+  user-select: none;
+  font-size: 13px;
+  cursor: default;
+}
+.titlebar > :not(.windowControls) {
+  pointer-events: none;
+}
+.titlebar strong {
+  font-size: 14px;
+  font-weight: 650;
+  letter-spacing: -0.25px;
+}
+.titlebar b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: #88edbc;
+}
+.titlebar .connection {
+  font-size: 12px;
+  color: #b4bbc4;
+  white-space: nowrap;
+}
+.detached .titlebar {
+  border-bottom: 1px solid #282b30;
+}
+.windowControls {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  flex: none;
+}
+.windowControls button {
+  width: 33px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+  background: none;
+  border-radius: 50%;
+  padding: 0;
+}
+.windowControls .min {
+  --dot: #ffbd4b;
+}
+.windowControls .zoom {
+  --dot: #46d58b;
+}
+.windowControls .quit {
+  --dot: #ff696d;
+}
+.windowControls svg {
+  width: 17px;
+  height: 17px;
+  padding: 2px;
+  background: var(--dot);
+  border-radius: 50%;
+  stroke: #0c1116;
+  fill: none;
+  stroke-width: 1.65;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transition: transform 0.12s ease;
+}
+.windowControls button:hover svg {
+  transform: scale(1.15);
+  filter: brightness(1.1);
+}
+.windowControls button:active svg {
+  transform: scale(0.93);
+}
+.shade,
+.toolshade {
+  top: 38px;
+}
+.shade {
+  overflow: auto;
+}
+@media (max-width: 440px) {
+  .detached .titlebar strong {
+    display: none;
+  }
+  .detached .titlebar {
+    gap: 6px;
+    padding-left: 9px;
+  }
+  .detached .titlebar .connection {
+    font-size: 0;
+    gap: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .windowControls svg {
+    transition: none;
+  }
 }

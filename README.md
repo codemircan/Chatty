@@ -1,3 +1,5 @@
+<p align="center"><img src="public/chatty.svg" width="100" alt="Chatty logo"></p>
+
 # Chatty
 
 Chatty is a Windows x64 desktop chat client for Kick built with Tauri 2, Rust and SolidJS. Read multiple channels without signing in, arrange split panels and optionally connect a Kick developer application to send messages.

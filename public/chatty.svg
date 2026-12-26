@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="512" height="512">
+  <title>Chatty</title>
+  <defs>
+    <linearGradient id="mint" x1="20" y1="6" x2="110" y2="118" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#bcff84"/>
+      <stop offset=".46" stop-color="#64f59c"/>
+      <stop offset="1" stop-color="#15cbbb"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#mint)" d="M61 6h8c35 0 55 19 55 51 0 33-21 53-55 53H52l-30 13c-5 2-9-1-8-6l4-27C9 81 4 70 4 57 4 26 26 6 61 6Z"/>
+  <path fill="#0e1c20" d="M93 37a8 8 0 0 1-11 12c-5-5-11-7-18-7-14 0-23 8-23 18s9 18 23 18c8 0 14-3 19-8a8 8 0 1 1 11 12C85 90 76 94 63 94 41 94 24 80 24 60s17-34 40-34c12 0 22 4 29 11Z"/>
+  <g fill="#0e1c20">
+    <rect x="56" y="52" width="10" height="16" rx="5"/>
+    <rect x="74" y="52" width="10" height="16" rx="5"/>
+  </g>
+</svg>
