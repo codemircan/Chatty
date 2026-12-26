@@ -1213,3 +1213,123 @@ test("stream panel polls only while open", async ({ page: p }) => {
   await p.clock.fastForward(61000);
   expect(await p.evaluate(() => (window as any).streamCalls)).toBe(2);
 });
+
+test("custom commands persist per channel and expand only into a draft", async ({
+  page: p,
+}) => {
+  await asViewer(p);
+  await enter(p, "demo-room");
+  const box = p.getByLabel("Chat message");
+  await box.fill("/commands");
+  await box.press("Enter");
+  const key = p.getByLabel("Command name"),
+    body = p.getByLabel("Message template");
+  await key.fill("ban");
+  await body.fill("Hi {args} from {me} in {channel}");
+  await btn(p, "Add command").click();
+  await expect(p.getByRole("status")).toContainText("unique");
+  await key.fill("welcome");
+  await btn(p, "Add command").click();
+  await expect(p.getByRole("status")).toContainText("saved");
+  await btn(p, "Close tools").click();
+  await p.reload();
+  await box.fill("!welcome Alice");
+  await box.press("Enter");
+  await expect(box).toHaveValue("Hi Alice from Viewer in demo-room");
+  expect(await p.evaluate(() => (window as any).sent)).toBeUndefined();
+  await box.press("Enter");
+  await expect(box).toHaveValue("");
+  await btn(p, "New channel").click();
+  await enter(p, "two");
+  await box.fill("/welcome Alice");
+  await box.press("Enter");
+  await expect(p.getByRole("alert")).toContainText("Unknown command");
+  expect(await p.evaluate(() => (window as any).sent)).toHaveLength(1);
+});
+test("moderation review binds the message, presets and action log without posting", async ({
+  page: p,
+}) => {
+  await asViewer(p);
+  await enter(p, "demo-room");
+  const box = p.getByLabel("Chat message");
+  for (const input of [
+    "/timeout Alice 10081",
+    "/ban Unknown",
+    "/delete Nobody",
+    "/timeout Alice -5",
+  ]) {
+    await box.fill(input);
+    await box.press("Enter");
+    await expect(p.locator(".composer [role=alert]")).toBeVisible();
+  }
+  await box.fill("/ban Alice spam");
+  await box.press("Enter");
+  await expect(p.getByRole("status")).toContainText("permission denied");
+  await expect(btn(p, "Ban")).toHaveCount(0);
+  await btn(p, "Close tools").click();
+  await p.evaluate(() => {
+    (window as any).role = "moderator";
+  });
+  await box.fill("/timeout @Alice 5 spam");
+  await box.press("Enter");
+  await expect(p.getByLabel("Timeout in minutes")).toHaveValue("5");
+  await expect(p.getByLabel("Reason (optional)")).toHaveValue("spam");
+  await btn(p, "30m").click();
+  await btn(p, "Harassment").click();
+  expect(await p.evaluate(() => (window as any).actions)).toBeUndefined();
+  await btn(p, "Timeout").click();
+  await expect(p.getByRole("status")).toContainText("accepted");
+  await expect(box).toHaveValue("");
+  expect(await p.evaluate(() => (window as any).actions)).toEqual([
+    {
+      name: "demo-room",
+      request: {
+        actor: "Viewer",
+        user: 123,
+        message: "row-0",
+        action: "timeout",
+        reason: "Harassment",
+        minutes: 30,
+      },
+    },
+  ]);
+  expect(await p.evaluate(() => (window as any).sent)).toBeUndefined();
+  await btn(p, "Close tools").click();
+  await btn(p, "Channel tools").click();
+  await p.getByText("Moderation history", { exact: false }).click();
+  await expect(p.locator(".commandBox").last()).toContainText(
+    "Timeout · @Alice",
+  );
+});
+test("reply-targeted deletion cancels on stale messages and bans need confirmation", async ({
+  page: p,
+}) => {
+  await asViewer(p);
+  await enter(p, "demo-room");
+  await p.evaluate(() => {
+    (window as any).role = "moderator";
+  });
+  const box = p.getByLabel("Chat message");
+  await box.fill("/ban Alice spam");
+  await box.press("Enter");
+  await btn(p, "Ban").click();
+  await expect(
+    p.getByRole("button", { name: /Permanently ban Alice/ }),
+  ).toBeVisible();
+  await btn(p, "Cancel").click();
+  await btn(p, "Close tools").click();
+  await p.locator("article").click({ button: "right" });
+  await p.getByRole("menuitem", { name: "Reply to message" }).click();
+  await box.fill("/delete");
+  await box.press("Enter");
+  await expect(btn(p, "Delete message")).toBeVisible();
+  await p.evaluate(() =>
+    (window as any).pushUpdate({
+      status: "live",
+      lines: [{ id: "row-0", is_deleted: true }],
+    }),
+  );
+  await expect(btn(p, "Delete message")).toHaveCount(0);
+  expect(await p.evaluate(() => (window as any).actions)).toBeUndefined();
+  expect(await p.evaluate(() => (window as any).sent)).toBeUndefined();
+});
