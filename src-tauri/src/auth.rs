@@ -349,14 +349,33 @@ pub async fn logout(auth: tauri::State<'_, Auth>) -> Result<()> {
     *slot = None;
     Ok(())
 }
-async fn publish(c: &Client, api: &str, access: &str, uid: u64, content: &str) -> Result<String> {
+fn reply_target(room: &super::Buffer, id: &str) -> Result<uuid::Uuid> {
+    let target = uuid::Uuid::parse_str(id).map_err(|_| "staleMessage")?;
+    room.messages
+        .iter()
+        .any(|m| m.id == id && !m.filtered && !m.is_deleted)
+        .then_some(target)
+        .ok_or("staleMessage")
+}
+async fn publish(
+    c: &Client,
+    api: &str,
+    access: &str,
+    uid: u64,
+    content: &str,
+    reply: Option<uuid::Uuid>,
+) -> Result<String> {
     if uid == 0 || content.trim().is_empty() || content.chars().count() > 500 {
         return Err("invalidMessage");
+    }
+    let mut body = json!({"content":content,"type":"user","broadcaster_user_id":uid});
+    if let Some(id) = reply {
+        body["reply_to_message_id"] = Value::String(id.to_string());
     }
     let r = c
         .post(format!("{api}/chat"))
         .bearer_auth(access)
-        .json(&json!({"content":content,"type":"user","broadcaster_user_id":uid}))
+        .json(&body)
         .send()
         .await
         .map_err(|_| "unknownSend")?;
@@ -380,24 +399,31 @@ async fn publish(c: &Client, api: &str, access: &str, uid: u64, content: &str) -
 #[tauri::command]
 pub async fn send_chat(
     name: String,
+    reply_to_message_id: Option<String>,
     content: String,
     auth: tauri::State<'_, Auth>,
     state: tauri::State<'_, super::State>,
 ) -> Result<String> {
-    let uid = state
-        .rooms
-        .lock()
-        .map_err(|_| "missing")?
-        .get(&name)
-        .and_then(|b| b.channel.as_ref())
-        .map(|c| c.user_id)
-        .filter(|id| *id > 0)
-        .ok_or("missing")?;
     let mut slot = auth.session.lock().await;
     let session = slot.as_mut().ok_or("expired")?;
     let c = client();
     renew(session, &c).await?;
-    let result = publish(&c, API, &session.access, uid, &content).await;
+    let (uid, reply) = {
+        let rooms = state.rooms.lock().map_err(|_| "missing")?;
+        let room = rooms.get(&name).ok_or("missing")?;
+        let uid = room
+            .channel
+            .as_ref()
+            .map(|c| c.user_id)
+            .filter(|id| *id > 0)
+            .ok_or("missing")?;
+        let reply = reply_to_message_id
+            .as_deref()
+            .map(|id| reply_target(room, id))
+            .transpose()?;
+        (uid, reply)
+    };
+    let result = publish(&c, API, &session.access, uid, &content, reply).await;
     if result == Err("expired") {
         session.until = Instant::now()
     }
@@ -534,6 +560,8 @@ mod tests {
         for action in [Action::Timeout, Action::Ban, Action::Unban, Action::Delete] {
             let req = Request {
                 action,
+                actor: "mod".into(),
+                user: target.user,
                 message: target.message.to_string(),
                 minutes: 12,
                 reason: "flood".into(),
@@ -568,6 +596,8 @@ mod tests {
         }
         let mut req = Request {
             action: Action::Timeout,
+            actor: "mod".into(),
+            user: target.user,
             message: target.message.to_string(),
             minutes: 0,
             reason: String::new(),
@@ -585,11 +615,43 @@ mod tests {
         received.await.unwrap();
     }
     #[tokio::test]
+    async fn send_reply() {
+        let id = "01a2b17c-8a70-7d25-a354-4478b57a2ae5";
+        let mut room = crate::Buffer::default();
+        assert!(reply_target(&room, id).is_err());
+        room.add(
+            serde_json::from_value(
+                json!({"id":id,"sender":{"username":"A"},"created_at":"now","content":"parent"}),
+            )
+            .unwrap(),
+        );
+        let parent = reply_target(&room, id).unwrap();
+        let (api, req) = mock(200, json!({"data":{"is_sent":true,"message_id":"reply"}})).await;
+        let c = Client::builder().no_proxy().build().unwrap();
+        assert_eq!(
+            publish(&c, &api, "test", 42, "answer", Some(parent))
+                .await
+                .unwrap(),
+            "reply"
+        );
+        let raw = req.await.unwrap();
+        let body: Value = serde_json::from_str(raw.split_once("\r\n\r\n").unwrap().1).unwrap();
+        assert_eq!(
+            body,
+            json!({"broadcaster_user_id":42,"type":"user","content":"answer","reply_to_message_id":id})
+        );
+        room.messages[0].filtered = true;
+        assert!(reply_target(&room, id).is_err());
+        room.messages[0].filtered = false;
+        room.messages[0].is_deleted = true;
+        assert!(reply_target(&room, id).is_err());
+    }
+    #[tokio::test]
     async fn delivery() {
         let c = Client::builder().no_proxy().build().unwrap();
         let (api, req) = mock(200, json!({"data":{"is_sent":true,"message_id":"msg"}})).await;
         assert_eq!(
-            publish(&c, &api, "demo", 676, " merhaba 🎉 ")
+            publish(&c, &api, "demo", 676, " merhaba 🎉 ", None)
                 .await
                 .unwrap(),
             "msg"
@@ -611,14 +673,14 @@ mod tests {
         ] {
             let (url, req) = mock(status, json!({"data":{"is_sent":false}})).await;
             assert_eq!(
-                publish(&c, &url, "demo", 1, "x").await.unwrap_err(),
+                publish(&c, &url, "demo", 1, "x", None).await.unwrap_err(),
                 expected
             );
             req.await.unwrap();
         }
         for msg in ["  ", &"🎉".repeat(501)] {
             assert_eq!(
-                publish(&c, "", "", 1, msg).await.unwrap_err(),
+                publish(&c, "", "", 1, msg, None).await.unwrap_err(),
                 "invalidMessage"
             )
         }
@@ -710,6 +772,8 @@ struct Target {
 }
 #[derive(Deserialize)]
 pub struct Request {
+    actor: String,
+    user: u64,
     action: Action,
     message: String,
     minutes: u32,
@@ -763,6 +827,9 @@ pub async fn moderate(
     if !s.saved.config.moderation {
         return Err("modForbidden");
     }
+    if request.actor != s.name {
+        return Err("modForbidden");
+    }
     let (access, owner) = role(&state, &name, s).await?;
     if access == "viewer" {
         return Err("modForbidden");
@@ -773,7 +840,10 @@ pub async fn moderate(
             .get(&name)
             .and_then(|b| b.messages.iter().find(|m| m.id == request.message))
             .ok_or("staleMessage")?;
-        if msg.is_deleted && matches!(request.action, Action::Delete) {
+        if msg.sender.id != request.user
+            || msg.filtered
+            || (msg.is_deleted && matches!(request.action, Action::Delete))
+        {
             return Err("staleMessage");
         }
         msg.sender.id

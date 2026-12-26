@@ -51,9 +51,11 @@ fn publication(frame: &Value, topic: &str) -> Option<Line> {
             .as_str()
             .or_else(|| v["message_id"].as_str())?;
         return Some(Line {
+            reply: None,
             id: id.into(),
             is_deleted: true,
             filtered: false,
+            ignored: false,
             content: String::new(),
             created_at: String::new(),
             parts: vec![],
@@ -192,4 +194,27 @@ fn deletion_event() {
     assert_eq!(line.id, "abc");
     assert!(line.is_deleted);
     assert!(publication(&event, "chatrooms.1.v2").is_none());
+}
+
+#[test]
+fn incoming_reply() {
+    let meta = json!({"original_message":{"id":"01a2b17c-8a70-7d25-a354-4478b57a2ae5","content":"hidden text"},"original_sender":{"username":"Alice"}});
+    for metadata in [
+        meta.clone(),
+        json!(meta.to_string()),
+        json!("invalid"),
+        Value::Null,
+    ] {
+        let data = json!({"id":"child","content":"OK","created_at":"today","sender":{"username":"Bob"},"metadata":metadata});
+        let frame = json!({"push":{"channel":"room","pub":{"data":{"event":r"App\Events\ChatMessageEvent","data":data}}}});
+        let line = publication(&frame, "room").unwrap();
+        let out = serde_json::to_value(line).unwrap();
+        if metadata.is_object() || metadata == json!(meta.to_string()) {
+            assert_eq!(out["reply"]["username"], "Alice");
+            assert_eq!(out["reply"]["id"], meta["original_message"]["id"]);
+        } else {
+            assert!(out.get("reply").is_none())
+        }
+        assert!(!out.to_string().contains("hidden text"));
+    }
 }

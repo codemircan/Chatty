@@ -64,6 +64,10 @@ Hover over a message to copy it, mention the sender or open more actions. Right-
 
 Copying uses readable emote names. Hidden and deleted messages have no actions. Mentions and quotes insert editable text into the signed-in panel's draft. They never send automatically or create a threaded Kick reply. Detached windows support copying and inspection only.
 
+Use the reply arrow or right-click **Reply to message** for a native Kick reply. The target stays with the tab's draft until you send or cancel the reply. If the original message is unavailable, cancel the reply to send the text on its own.
+
+Type `@` to suggest recent visible chatters and the broadcaster in the current channel. Use the arrow keys and Enter or Tab, or click a name to insert it. Tab also completes a partial name without an initial @. Escape dismisses suggestions first, then cancels a reply without erasing the text.
+
 ## Optional self-hosted OAuth proxy
 
 The proxy is not deployed by default. Use a trusted operator only. The proxy handles authorization codes, PKCE verifiers, access tokens and refresh tokens. Chat messages go directly to Kick.
@@ -88,11 +92,29 @@ To moderate, sign out and sign back in with the optional moderation checkbox sel
 - Delete message, Timeout and Unban take effect immediately. Unban also removes an active timeout. Permanent bans require confirmation.
 - A failed or uncertain request is never automatically retried. Check the channel before trying again.
 
+### Moderation and custom commands
+
+Open Channel tools or enter `/commands` to manage up to 100 local message templates per channel. For example, save `welcome` with `Welcome to {channel}, {args}! — {me}`. Enter `!welcome Alice` or `/welcome Alice` to expand it into an editable draft. Press Enter again to send. Unknown slash commands stay local. Unregistered exclamation commands are ordinary messages for chat bots. Templates are shared by accounts on this device. Incoming chat never triggers commands.
+
+- `/timeout @name 5 spam`, `/ban @name reason`, `/unban @name` and `/delete @name` open a review for the latest visible message from that user. Check the target and message before acting. For an exact message, select Reply and type `/delete`. A named target must match the reply.
+- The target must have a visible message in the channel buffer. Permanent bans require a second confirmation. Quick timeout and reason buttons only set form values.
+- Channel tools shows your accepted actions in this window, drawn from the last 100 during this session. Signing out clears this history.
+
+### User cards and stream information
+
+Click a sender to see their public Kick profile, channel roles, badges and available follow or subscription details. Message counts and timestamps describe visible messages in the current chat buffer only. Local history remains available if Kick cannot return a matching profile.
+
+Click the channel name in the chat header to check the stream title, category, language, viewers, elapsed time, followers and chat restrictions. The panel refreshes every minute while open. A failed refresh retains the last successful snapshot with a warning. The Kick button opens the public channel in your browser.
+
 ### Local filtering and OBS
 
 Open Channel tools next to Refresh. Enter one literal phrase per line and apply the filter. Matching ignores case and applies to substrings in the raw message. This only changes local display and the overlay. It does not modify the channel on Kick.
 
-Choose Start overlay and paste the copied URL into an OBS Browser Source on the same computer. The transparent page displays the most recent 25 unfiltered, undeleted messages as plain text. No account is required. The HTTP and WebSocket server binds only to 127.0.0.1. Anyone with local access and the URL can read the overlay. Stop overlay to invalidate the URL. Starting it again creates a new URL. Closing the last view for a channel clears its filters and stops its overlay.
+Click a username and select **Ignore in this channel** to hide their messages. Remove names from the comma-separated list in Channel tools and apply to restore them. Hidden phrases and ignored names persist in the local filters.json file. They also suppress notifications, OBS output, new archive entries and archive search results. Existing archive records are retained.
+
+Channel tools also lets you highlight comma-separated phrases in amber and personal mentions or replies in green. Set your mention name with @ or sign in. Enable live alerts to show the channel and sender in a clickable banner. When Chatty is in the background it also requests Windows taskbar attention, at most once every five seconds. Alerts are off by default. These preferences are saved per channel in WebView storage.
+
+Choose Start overlay and paste the copied URL into an OBS Browser Source on the same computer. The transparent page displays the most recent 25 unfiltered, undeleted messages as plain text. No account is required. The HTTP and WebSocket server binds only to 127.0.0.1. Anyone with local access and the URL can read the overlay. Stop overlay to invalidate the URL. Starting it again creates a new URL. Closing the last view stops its overlay.
 
 Moderation tests use mock HTTP responses. The local overlay test uses a real loopback socket. Browser tests simulate desktop IPC and check rendering independently of OBS.
 

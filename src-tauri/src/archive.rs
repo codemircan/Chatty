@@ -31,7 +31,7 @@ impl Default for Settings {
 pub struct Query {
     pub archive: bool,
     #[serde(skip)]
-    hidden: HashMap<String, regex::Regex>,
+    hidden: HashMap<String, studio::Rules>,
     channel: String,
     user: String,
     text: String,
@@ -359,7 +359,7 @@ fn search_db(c: &Connection, q: &Query, days: u32) -> Result<Vec<Row>> {
         row.as_ref().map_or(true, |r| {
             !q.hidden
                 .get(&r.channel)
-                .is_some_and(|p| p.is_match(&r.text))
+                .is_some_and(|p| p.blocks(&r.user, &r.text))
         })
     })
     .skip(if q.hidden.is_empty() { 0 } else { q.offset })
@@ -378,13 +378,7 @@ pub async fn archive_settings(
 pub async fn search_messages(state: tauri::State<'_, State>, mut query: Query) -> Result<Vec<Row>> {
     query.normalize()?;
     if query.archive {
-        query.hidden = state
-            .rooms
-            .lock()
-            .map_err(|_| ERROR)?
-            .iter()
-            .filter_map(|(name, b)| Some((name.clone(), b.tools.pattern.clone()?)))
-            .collect();
+        query.hidden = state.filters.lock().map_err(|_| ERROR)?.channels.clone();
         return state.archive.search(query).await;
     }
     let mut rows = vec![];
@@ -512,11 +506,17 @@ mod tests {
         assert_eq!(first[50].id, next[0].id);
         assert!(next.iter().all(|r| q.matches(r)));
         q.offset = 0;
-        q.hidden
-            .insert("one".into(), regex::Regex::new("🎉 [0-2]").unwrap());
+        q.hidden.insert(
+            "one".into(),
+            studio::Rules::new("🎉 0\n🎉 1\n🎉 2".into(), String::new()).unwrap(),
+        );
         let filtered = search_db(&db, &q, 3).unwrap();
         assert_eq!(filtered.len(), 51);
-        assert!(filtered.iter().all(|r| !q.hidden["one"].is_match(&r.text)));
+        assert!(
+            filtered
+                .iter()
+                .all(|r| !q.hidden["one"].blocks(&r.user, &r.text))
+        );
         q.offset = 50;
         assert_eq!(search_db(&db, &q, 3).unwrap().len(), 7);
         q.after = Some(100);

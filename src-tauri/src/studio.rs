@@ -14,11 +14,98 @@ type Rooms = Mutex<HashMap<String, Buffer>>;
 type Result<T> = std::result::Result<T, &'static str>;
 #[derive(Default)]
 pub struct Tools {
-    words: String,
-    pub(crate) pattern: Option<regex::Regex>,
+    rules: Rules,
     running: Option<(String, watch::Sender<()>)>,
 }
+#[derive(Clone, Default)]
+pub struct Rules {
+    ignored: std::collections::HashSet<String>,
+    words: String,
+    pattern: Option<regex::Regex>,
+}
+#[derive(Default)]
+pub struct Store {
+    path: std::path::PathBuf,
+    pub channels: HashMap<String, Rules>,
+}
+impl Store {
+    pub fn open(path: std::path::PathBuf) -> std::io::Result<Self> {
+        let mut store = Self {
+            path,
+            ..Default::default()
+        };
+        if store.path.try_exists()? {
+            let values: HashMap<String, (String, String)> =
+                serde_json::from_slice(&std::fs::read(&store.path)?)?;
+            for (name, (words, users)) in values {
+                let rules = Rules::new(words, users).map_err(std::io::Error::other)?;
+                store.channels.insert(name, rules);
+            }
+        }
+        Ok(store)
+    }
+    fn save(&mut self, name: &str, rules: &Rules) -> Result<()> {
+        let mut values: HashMap<_, _> = self
+            .channels
+            .iter()
+            .map(|(n, r)| (n.as_str(), (&r.words, r.users())))
+            .collect();
+        values.remove(name);
+        if !rules.words.trim().is_empty() || !rules.ignored.is_empty() {
+            values.insert(name, (&rules.words, rules.users()));
+        }
+        let bytes = serde_json::to_vec(&values).map_err(|_| "rulesError")?;
+        let temp = self.path.with_extension("tmp");
+        std::fs::create_dir_all(self.path.parent().ok_or("rulesError")?)
+            .and_then(|_| std::fs::write(&temp, bytes))
+            .and_then(|_| std::fs::rename(temp, &self.path))
+            .map_err(|_| "rulesError")?;
+        if values.contains_key(name) {
+            self.channels.insert(name.into(), rules.clone());
+        } else {
+            self.channels.remove(name);
+        }
+        Ok(())
+    }
+}
 impl Tools {
+    pub fn restore(&mut self, rules: Rules) {
+        self.rules = rules;
+    }
+    pub fn apply(&self, line: &mut Line) {
+        line.ignored = self.rules.ignores(&line.sender.username);
+        line.filtered = line.ignored || self.rules.hidden(&line.content);
+    }
+}
+impl Rules {
+    pub fn new(words: String, users: String) -> Result<Self> {
+        if users.len() > 4096 {
+            return Err("wordsLong");
+        }
+        let mut r = Self::default();
+        r.configure(words)?;
+        r.ignored = users
+            .split([',', '\n'])
+            .map(|s| s.trim().trim_start_matches('@').to_lowercase())
+            .filter(|s| !s.is_empty())
+            .collect();
+        if r.users().len() > 4096 {
+            return Err("wordsLong");
+        }
+        Ok(r)
+    }
+    fn users(&self) -> String {
+        let mut names: Vec<_> = self.ignored.iter().cloned().collect();
+        names.sort();
+        names.join(", ")
+    }
+    fn ignores(&self, user: &str) -> bool {
+        !self.ignored.is_empty() && self.ignored.contains(&user.to_lowercase())
+    }
+    pub fn blocks(&self, user: &str, text: &str) -> bool {
+        self.hidden(text) || self.ignores(user)
+    }
+
     pub fn hidden(&self, s: &str) -> bool {
         self.pattern.as_ref().is_some_and(|p| p.is_match(s))
     }
@@ -67,23 +154,34 @@ impl Buffer {
     }
 }
 #[tauri::command]
-pub fn tools(name: String, state: tauri::State<State>) -> Result<(String, Option<String>)> {
+pub fn tools(name: String, state: tauri::State<State>) -> Result<(String, Option<String>, String)> {
     let rooms = state.rooms.lock().map_err(|_| "missing")?;
     let t = &rooms.get(&name).ok_or("missing")?.tools;
-    Ok((t.words.clone(), t.running.as_ref().map(|s| s.0.clone())))
+    Ok((
+        t.rules.words.clone(),
+        t.running.as_ref().map(|s| s.0.clone()),
+        t.rules.users(),
+    ))
 }
 #[tauri::command]
 pub fn filter_words(
     name: String,
     words: String,
+    ignored: String,
     state: tauri::State<State>,
 ) -> Result<Vec<String>> {
     let mut rooms = state.rooms.lock().map_err(|_| "missing")?;
     let b = rooms.get_mut(&name).ok_or("missing")?;
-    b.tools.configure(words)?;
+    let rules = Rules::new(words, ignored)?;
+    state
+        .filters
+        .lock()
+        .map_err(|_| "rulesError")?
+        .save(&name, &rules)?;
+    b.tools.restore(rules);
     let mut ids = vec![];
     for line in &mut b.messages {
-        line.filtered = b.tools.hidden(&line.content);
+        b.tools.apply(line);
         if line.filtered {
             ids.push(line.id.clone())
         }
@@ -171,8 +269,29 @@ mod tests {
         serde_json::from_value(serde_json::json!({"id":id,"content":text,"sender":{"username":"Demo"},"created_at":""})).unwrap()
     }
     #[test]
+    fn persistent_channel_rules() {
+        let path = std::env::temp_dir().join(format!("chatty-rules-{}.json", std::process::id()));
+        let mut store = Store::open(path.clone()).unwrap();
+        let rules = Rules::new("a+b".into(), "@DeMo, spam".into()).unwrap();
+        store.save("one", &rules).unwrap();
+        let mut store = Store::open(path.clone()).unwrap();
+        assert!(!store.channels.contains_key("two"));
+        let mut b = Buffer::default();
+        b.tools.restore(store.channels["one"].clone());
+        let mut msg = line("1", "hello");
+        b.tools.apply(&mut msg);
+        assert!(msg.filtered && msg.ignored);
+        b.add(msg);
+        assert_eq!(b.snapshot(), "[]");
+        assert!(rules.blocks("other", "A+B"));
+        assert!(!rules.blocks("Demo2", "hello"));
+        store.save("one", &Rules::default()).unwrap();
+        assert!(Store::open(path.clone()).unwrap().channels.is_empty());
+        std::fs::remove_file(path).unwrap();
+    }
+    #[test]
     fn literal_filter() {
-        let mut tools = Tools::default();
+        let mut tools = Rules::default();
         tools.configure("İstanbul\na+b\nSPAM".into()).unwrap();
         assert!(tools.hidden("A+B"));
         assert!(!tools.hidden("aaab"));

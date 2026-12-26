@@ -1,4 +1,5 @@
 mod archive;
+mod details;
 mod updates;
 mod windows;
 use tauri::Manager;
@@ -15,6 +16,13 @@ use std::sync::Mutex;
 
 #[derive(Clone, Serialize, Deserialize)]
 struct Line {
+    #[serde(
+        default,
+        rename(deserialize = "metadata"),
+        deserialize_with = "read_reply",
+        skip_serializing_if = "Option::is_none"
+    )]
+    reply: Option<Reply>,
     #[serde(skip_deserializing)]
     parts: Vec<emotes::Part>,
     id: String,
@@ -25,7 +33,44 @@ struct Line {
     is_deleted: bool,
     #[serde(skip_deserializing)]
     filtered: bool,
+    #[serde(skip_deserializing)]
+    ignored: bool,
 }
+#[derive(Clone, Serialize)]
+struct Reply {
+    id: String,
+    username: String,
+}
+
+// History can contain encoded JSON while live events can contain an object.
+// Never retain a second copy of the parent's potentially moderated text.
+fn read_reply<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Reply>, D::Error> {
+    let raw = serde_json::Value::deserialize(d)?;
+    let parsed;
+    let meta = if let Some(s) = raw.as_str() {
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(s) else {
+            return Ok(None);
+        };
+        parsed = value;
+        &parsed
+    } else {
+        &raw
+    };
+    let id = meta["original_message"]["id"].as_str();
+    let username = meta["original_sender"]["username"].as_str();
+    Ok(match (id, username) {
+        (Some(id), Some(user))
+            if !user.is_empty() && user.len() <= 128 && uuid::Uuid::parse_str(id).is_ok() =>
+        {
+            Some(Reply {
+                id: id.into(),
+                username: user.into(),
+            })
+        }
+        _ => None,
+    })
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 struct Sender {
     #[serde(default)]
@@ -80,6 +125,7 @@ impl Buffer {
     }
 }
 struct State {
+    filters: Mutex<studio::Store>,
     archive: archive::Archive,
     client: Client,
     rooms: std::sync::Arc<Mutex<HashMap<String, Buffer>>>,
@@ -138,12 +184,21 @@ async fn recent(
         return Err("limit");
     }
     let buffer = rooms.entry(name.clone()).or_default();
+    if let Some(rules) = state
+        .filters
+        .lock()
+        .map_err(|_| "rulesError")?
+        .channels
+        .get(&name)
+    {
+        buffer.tools.restore(rules.clone());
+    }
     let broadcasting = channel.livestream.is_some();
     buffer.channel = Some(channel);
 
     for mut line in lines {
         buffer.catalog.decorate(&mut line);
-        line.filtered = buffer.tools.hidden(&line.content);
+        buffer.tools.apply(&mut line);
         buffer.add(line)
     }
     Ok((
@@ -244,7 +299,7 @@ fn start_stream(
                                 return false;
                             }
                             b.catalog.decorate(l);
-                            l.filtered = b.tools.hidden(&l.content);
+                            b.tools.apply(l);
                             b.add(l.clone());
                             true
                         });
@@ -327,6 +382,13 @@ async fn asset(
 async fn cosmetics(ids: Vec<u64>, state: tauri::State<'_, State>) -> Result<serde_json::Value, ()> {
     emotes::profiles(&state.client, ids).await
 }
+fn kick_client() -> Client {
+    Client::builder()
+        .user_agent(concat!("Chatty/", env!("CARGO_PKG_VERSION")))
+        .timeout(std::time::Duration::from_secs(12))
+        .build()
+        .unwrap()
+}
 pub fn run() {
     tauri::Builder::default()
         .manage(auth::Auth::default())
@@ -335,12 +397,9 @@ pub fn run() {
         .setup(|app| {
             let file = app.path().app_local_data_dir()?.join("archive.db");
             app.manage(State {
+                filters: Mutex::new(studio::Store::open(file.with_file_name("filters.json"))?),
                 archive: archive::Archive::new(file),
-                client: Client::builder()
-                    .user_agent(concat!("Chatty/", env!("CARGO_PKG_VERSION")))
-                    .timeout(std::time::Duration::from_secs(12))
-                    .build()
-                    .unwrap(),
+                client: kick_client(),
                 rooms: Default::default(),
             });
             Ok(())
@@ -354,6 +413,8 @@ pub fn run() {
             archive::search_messages,
             windows::popout,
             windows::attach_chat,
+            details::user_info,
+            details::stream_info,
             recent,
             forget,
             watch,
@@ -393,6 +454,7 @@ mod tests {
         let mut b = Buffer::default();
         for i in 0..1002 {
             b.add(Line {
+                reply: None,
                 parts: vec![],
                 id: i.to_string(),
                 content: String::new(),
@@ -404,6 +466,7 @@ mod tests {
                 },
                 is_deleted: false,
                 filtered: false,
+                ignored: false,
             })
         }
         assert_eq!(b.messages.len(), 1000);
@@ -443,6 +506,7 @@ mod tests {
 #[ignore]
 async fn live_ipc() {
     let state = State {
+        filters: Default::default(),
         archive: Default::default(),
         client: Client::builder()
             .user_agent(concat!("Chatty/", env!("CARGO_PKG_VERSION")))

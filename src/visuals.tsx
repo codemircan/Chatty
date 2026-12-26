@@ -6,7 +6,9 @@ import i18n from "i18next";
 type Part = { text: string; url?: string; source: string };
 type Badge = { name: string; image_url: string };
 export type VisualLine = {
+  reply?: { id: string; username: string };
   is_deleted?: boolean;
+  ignored?: boolean;
   filtered?: boolean;
   id: string;
   sender: {
@@ -162,7 +164,7 @@ async function load(url: string, animate: boolean) {
   return URL.createObjectURL(blob);
 }
 const images = new Map<string, { refs: number; promise: Promise<string> }>();
-function imageUrl(source: () => string | undefined) {
+export function imageUrl(source: () => string | undefined) {
   const [src, set] = createSignal("");
   createEffect(() => {
     const url = source(),
@@ -250,6 +252,9 @@ export function VisualMessage(p: { line: VisualLine; inspect: () => void }) {
           {sender().username}
         </bdi>
       </button>{" "}
+      <Show when={!p.line.filtered && !p.line.is_deleted && p.line.reply}>
+        {(r) => <span class="replyTag">↪ @{r().username} </span>}
+      </Show>
       <span class="message" dir="auto">
         <Show
           when={!p.line.filtered && !p.line.is_deleted}

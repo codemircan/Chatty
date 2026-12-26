@@ -8,6 +8,8 @@ import {
 } from "solid-js";
 import { Portal } from "solid-js/web";
 import i18n from "i18next";
+import { draftFor, saveDraft } from "./drafts";
+import type { Tab } from "./dock";
 import { username } from "./account";
 import { setPanel } from "./studio";
 import type { VisualLine } from "./visuals";
@@ -20,7 +22,7 @@ type Menu = {
   link?: string;
   origin: HTMLElement;
 };
-function readable(line: VisualLine) {
+export function readable(line: VisualLine) {
   return line.parts?.length
     ? line.parts.map((p) => p.text).join("")
     : line.content;
@@ -31,14 +33,14 @@ export function createMessageActions(
   channel: string,
   lines: () => VisualLine[],
   history: () => HTMLElement,
-  canCompose: boolean,
+  tab: () => Tab | undefined,
 ) {
   const [menu, setMenu] = createSignal<Menu>();
   const [notice, notify] = createSignal("");
   let timer: number | undefined;
   onCleanup(() => clearTimeout(timer));
   const close = () => setMenu(undefined);
-  const editable = () => canCompose && !!username();
+  const editable = () => !!tab() && !!username();
   createEffect(() => {
     const target = menu();
     if (!target) return;
@@ -61,6 +63,20 @@ export function createMessageActions(
     } catch {
       feedback("msgCopyError");
     }
+  }
+  function reply(line: VisualLine) {
+    close();
+    const current = tab(),
+      user = username();
+    const box = history()
+      .closest(".body")
+      ?.querySelector<HTMLTextAreaElement>(".composer textarea");
+    if (!current || !user || !box || box.disabled) return feedback("msgBusy");
+    if (!line.id || !lines().some((m) => m.id === line.id && visible(m)))
+      return feedback("staleMessage");
+    const draft = draftFor(user, current);
+    saveDraft(user, current, draft, draft.text, line.id);
+    box.focus();
   }
   function insert(line: VisualLine, quote = false) {
     close();
@@ -104,6 +120,25 @@ export function createMessageActions(
       <Show when={visible(p.line)}>
         <div class="msgQuick">
           <Show when={editable()}>
+            <button
+              aria-label={t("msgReply")}
+              title={t("msgReply")}
+              onClick={() => reply(p.line)}
+            >
+              <svg
+                width="16"
+                height="16"
+                viewBox="0 0 20 20"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M8 4 3 9l5 5M3 9h8q6 0 6 7" />
+              </svg>
+            </button>
             <button
               aria-label={t("msgMention")}
               title={t("msgMention")}
@@ -158,6 +193,7 @@ export function createMessageActions(
       },
       ...(editable()
         ? [
+            { key: "msgReply", run: () => reply(line) },
             { key: "msgMention", run: () => insert(line) },
             { key: "msgQuote", run: () => insert(line, true) },
           ]

@@ -20,6 +20,17 @@ test.beforeEach(async ({ page }) => {
           }
           const mock = window as any;
           const payload = args as any;
+          if (cmd === "user_info" || cmd === "stream_info") {
+            mock.detailRequest = payload;
+            if (cmd === "stream_info")
+              mock.streamCalls = (mock.streamCalls ?? 0) + 1;
+            if (!mock[cmd]) throw "missing";
+            return mock[cmd];
+          }
+          if (cmd === "open_chat_link") {
+            mock.opened = payload.url;
+            return;
+          }
           if (cmd === "archive_settings") {
             if (payload.change) mock.preferences = payload.change;
             return mock.preferences ?? { enabled: false, days: 30 };
@@ -56,9 +67,11 @@ test.beforeEach(async ({ page }) => {
             });
             return;
           }
-          if (cmd === "tools") return [mock.words ?? "", mock.url ?? null];
+          if (cmd === "tools")
+            return [mock.words ?? "", mock.url ?? null, mock.ignored ?? ""];
           if (cmd === "channel_role") return mock.role ?? "viewer";
           if (cmd === "filter_words") {
+            mock.ignored = payload.ignored;
             mock.words = (args as any).words;
             return mock.words ? ["row-0"] : [];
           }
@@ -117,6 +130,7 @@ test("tabs, refresh and close", async ({ page: p }) => {
   await p.getByRole("textbox").fill("one");
   await button("Open chat").click();
   await expect(p.locator("article")).toContainText("1 / 0 Türkçe 🎉 <script>");
+  await expect(p.locator("article script")).toHaveCount(0);
   await button("Refresh").click();
   await expect(p.locator("article")).toContainText("2 / 0");
   await button("New channel").click();
@@ -877,4 +891,325 @@ test("switching tabs during send clears only the accepted draft and preserves re
   expect(await p.evaluate(() => localStorage.getItem("layout"))).not.toContain(
     "blocked",
   );
+});
+
+const parentId = "01a2b17c-8a70-7d25-a354-4478b57a2ae5";
+async function chatters(p: Page) {
+  await p.evaluate((parentId) => {
+    const lines = [
+      "Alice",
+      "Amber",
+      "ALICE",
+      "Alfred",
+      "Hidden",
+      "Removed",
+    ].map((username, i) => ({
+      id: i === 0 ? parentId : "other-" + i,
+      sender: { username },
+      content: "Hi from " + username,
+      created_at: new Date().toISOString(),
+      filtered: i === 4,
+      is_deleted: i === 5,
+      ...(i === 1 ? { reply: { id: parentId, username: "Alice" } } : {}),
+    }));
+    (window as any).pushUpdate({ status: "live", lines });
+  }, parentId);
+}
+test("native reply preserves draft, shows target, sends only the body and clears after success", async ({
+  page: p,
+}) => {
+  await asViewer(p);
+  await enter(p, "one");
+  await chatters(p);
+  await expect(p.locator(".replyTag")).toHaveText("↪ @Alice");
+  const row = p.locator("article").filter({ hasText: "Hi from Alice" }).first();
+  const box = p.getByLabel("Chat message");
+  await box.fill("My answer");
+  await row.hover();
+  await row.getByRole("button", { name: "Reply to message" }).click();
+  await expect(box).toBeFocused();
+  await expect(box).toHaveValue("My answer");
+  await expect(p.locator(".replyBanner")).toContainText("Replying to @Alice");
+  await expect(p.locator(".replyBanner")).toContainText("Hi from Alice");
+  await box.press("Enter");
+  await expect(box).toHaveValue("");
+  await expect(p.locator(".replyBanner")).toHaveCount(0);
+  expect(await p.evaluate(() => (window as any).sent)).toEqual([
+    { name: "one", content: "My answer", replyToMessageId: parentId },
+  ]);
+});
+test("reply context is local to the tab, persists on rejection and reload and cannot silently send on deletion", async ({
+  page: p,
+}) => {
+  await asViewer(p);
+  await enter(p, "one");
+  await btn(p, "Tab actions").click();
+  await btn(p, "Split right").click();
+  await chatters(p);
+  const panel = p.locator("section").last();
+  await panel
+    .getByText("Hi from Alice", { exact: true })
+    .first()
+    .click({ button: "right" });
+  await p.getByRole("menuitem", { name: "Reply to message" }).click();
+  await expect(
+    p.locator("section").first().locator(".replyBanner"),
+  ).toHaveCount(0);
+  const box = panel.locator("textarea");
+  await box.fill("blocked");
+  await box.press("Enter");
+  await expect(panel.getByRole("alert")).toContainText("Too many");
+  await expect(panel.locator(".replyBanner")).toContainText("Alice");
+  await p.reload();
+  await expect(box).toHaveValue("blocked");
+  await expect(
+    panel.getByRole("button", { name: "Send", exact: true }),
+  ).toBeDisabled();
+  await chatters(p);
+  await expect(panel.locator(".replyBanner")).toContainText("Alice");
+  await p.evaluate(
+    (id) =>
+      (window as any).pushUpdate({
+        status: "live",
+        lines: [{ id, is_deleted: true }],
+      }),
+    parentId,
+  );
+  await expect(panel.locator(".replyBanner")).toContainText(
+    "no longer available",
+  );
+  await box.press("Enter");
+  expect(await p.evaluate(() => (window as any).sent)).toBeUndefined();
+  await panel.getByRole("button", { name: "Cancel reply" }).click();
+  await expect(box).toHaveValue("blocked");
+  await expect(panel.locator(".replyBanner")).toHaveCount(0);
+});
+test("autocomplete deduplicates, excludes hidden users and supports keyboard, mouse and caret replacement", async ({
+  page: p,
+}) => {
+  await asViewer(p);
+  await enter(p, "one");
+  await chatters(p);
+  const box = p.getByLabel("Chat message");
+  await box.fill("Hi @");
+  const options = p.getByRole("option");
+  await expect(options).toHaveText(["@Alfred", "@ALICE", "@Amber", "@one"]);
+  await box.press("ArrowDown");
+  await box.press("Enter");
+  await expect(box).toHaveValue("Hi @ALICE ");
+  expect(await p.evaluate(() => (window as any).sent)).toBeUndefined();
+  await box.fill("Ping @aL");
+  await expect(options).toHaveCount(2);
+  await options.last().click();
+  await expect(box).toHaveValue("Ping @ALICE ");
+  await box.fill("foo@bar");
+  await expect(options).toHaveCount(0);
+  await box.fill("Hi @amX, ok");
+  await box.evaluate((b: HTMLTextAreaElement) => b.setSelectionRange(7, 7));
+  await box.press("ArrowLeft");
+  await expect(options).toHaveText(["@Amber"]);
+  await box.press("Tab");
+  await expect(box).toHaveValue("Hi @Amber, ok");
+  await box.fill("Hi alf");
+  await box.press("Tab");
+  await expect(box).toHaveValue("Hi @Alfred ");
+  await box.fill("@a");
+  await box.press("Escape");
+  await expect(options).toHaveCount(0);
+  await btn(p, "New channel").click();
+  await enter(p, "two");
+  await box.fill("@");
+  await expect(options).toHaveText(["@two"]);
+});
+test("Escape dismisses suggestions before cancelling a reply and leaves draft intact", async ({
+  page: p,
+}) => {
+  await asViewer(p);
+  await enter(p, "one");
+  await chatters(p);
+  await p.locator("article").nth(1).click({ button: "right" });
+  await p.getByRole("menuitem", { name: "Reply to message" }).click();
+  const box = p.getByLabel("Chat message");
+  await box.fill("Hi @a");
+  await expect(p.getByRole("listbox")).toBeVisible();
+  await p.screenshot({ path: "test-results/reply.png" });
+  await box.press("Escape");
+  await expect(p.getByRole("listbox")).toHaveCount(0);
+  await expect(p.locator(".replyBanner")).toBeVisible();
+  await box.press("Escape");
+  await expect(p.locator(".replyBanner")).toHaveCount(0);
+  await expect(box).toHaveValue("Hi @a");
+});
+
+test("channel highlights and alerts only for eligible live messages", async ({
+  page: p,
+}) => {
+  await asViewer(p);
+  await enter(p, "demo-room");
+  await btn(p, "Channel tools").click();
+  await p.getByLabel("Highlight phrases", { exact: false }).fill("Türkçe, a+b");
+  await p.getByLabel("Show live alerts", { exact: false }).check();
+  await btn(p, "Apply filter").click();
+  await expect(p.locator("article.keyword")).toHaveCount(1);
+  await btn(p, "Close tools").click();
+  await expect(p.locator(".chatAlert")).toHaveCount(0);
+  const push = (id: string, content: string, filtered = false) =>
+    p.evaluate(
+      ({ id, content, filtered }) =>
+        (window as any).pushUpdate({
+          status: "live",
+          lines: [
+            {
+              id,
+              content,
+              filtered,
+              sender: { username: "Bob" },
+              created_at: new Date().toISOString(),
+            },
+          ],
+        }),
+      { id, content, filtered },
+    );
+  await p.evaluate(() => {
+    const w = window as any;
+    document.hasFocus = () => false;
+    w.flashes = 0;
+    const bridge = w.__TAURI_INTERNALS__;
+    bridge.metadata = { currentWindow: { label: "main" } };
+    const invoke = bridge.invoke;
+    bridge.invoke = (cmd: string, args: unknown) => {
+      if (cmd === "plugin:window|request_user_attention") {
+        w.flashes++;
+        return Promise.resolve();
+      }
+      return invoke(cmd, args);
+    };
+  });
+  await push("1", "A+B", true);
+  await push("2", "@Viewer2 aaab");
+  await expect(p.locator(".chatAlert")).toHaveCount(0);
+  expect(await p.evaluate(() => (window as any).flashes)).toBe(0);
+  await push("3", "hi @viewer!");
+  await expect(p.locator("article.personal")).toHaveCount(1);
+  await expect(p.locator(".chatAlert")).toContainText("Bob");
+  await btn(p, "Dismiss notification").click();
+  await push("4", "A+B");
+  await expect(p.locator("article.keyword")).toHaveCount(2);
+  expect(await p.evaluate(() => (window as any).flashes)).toBe(1);
+  await expect(p.locator(".chatAlert")).toBeVisible();
+  await p.reload();
+  await expect(p.locator("article.keyword")).toHaveCount(1);
+  await expect(p.locator(".chatAlert")).toHaveCount(0);
+});
+test("ignore from user card and restore in channel tools", async ({
+  page: p,
+}) => {
+  await enter(p, "demo-room");
+  await p.locator("article .nickname").click();
+  await btn(p, "Ignore in this channel").click();
+  await expect(p.locator("article")).toHaveCount(0);
+  await btn(p, "Close tools").click();
+  await btn(p, "Channel tools").click();
+  const users = p.getByLabel("Ignored usernames", { exact: false });
+  await expect(users).toHaveValue("alice");
+  await users.fill("");
+  await btn(p, "Apply filter").click();
+  await expect(p.locator("article")).toContainText("Alice");
+});
+
+test("user details validate target, show local fallback and retry without losing history", async ({
+  page: p,
+}) => {
+  await enter(p, "demo-room");
+  await btn(p, "View Alice history").click();
+  await expect(p.getByText(/Public profile unavailable/)).toBeVisible();
+  await expect(p.locator(".past")).toHaveCount(1);
+  expect(await p.evaluate(() => (window as any).detailRequest)).toEqual({
+    name: "demo-room",
+    user: "Alice",
+    id: 123,
+  });
+  await p.evaluate(() => {
+    (window as any).user_info = {
+      moderator: true,
+      badges: ["VIP", "VIP"],
+      joined: "2022-10-10T12:00:00Z",
+      following: "2025-02-27T12:00:00Z",
+      months: 8,
+    };
+  });
+  await btn(p, "Try again").click();
+  await expect(p.locator(".chips span")).toHaveText(["Moderator", "VIP"]);
+  await expect(p.locator(".details")).toContainText("2022");
+  await expect(p.locator(".details")).toContainText("2025");
+  await expect(btn(p, "Ban")).toHaveCount(0);
+  await btn(p, "Kick ↗").click();
+  expect(await p.evaluate(() => (window as any).opened)).toBe(
+    "https://kick.com/alice",
+  );
+  await p.screenshot({ path: "test-results/profile.png" });
+});
+test("stream details distinguish live, stale and offline without a second subscription", async ({
+  page: p,
+}) => {
+  await enter(p, "demo-room");
+  await p.evaluate(() => {
+    (window as any).stream_info = {
+      live: true,
+      verified: true,
+      viewers: 1200,
+      followers: 20200,
+      started: new Date(Date.now() - 3660000).toISOString(),
+      title: "Night chat <script>",
+      category: "Just Chatting",
+      language: "en",
+      slow: true,
+      interval: 5,
+      followersOnly: true,
+      bio: "Example bio",
+    };
+  });
+  await btn(p, "Stream information").click();
+  const card = p.locator(".details");
+  await expect(card).toContainText("1,200");
+  await expect(card).toContainText("1h 1m");
+  await expect(card).toContainText("Slow mode 5s");
+  await expect(card).toContainText("Night chat <script>");
+  await expect(card.locator("script")).toHaveCount(0);
+  await p.screenshot({ path: "test-results/stream.png" });
+  await p.evaluate(() => {
+    (window as any).stream_info = null;
+  });
+  await btn(p, "Refresh stream").click();
+  await expect(p.getByRole("alert")).toContainText("Could not refresh");
+  await expect(card).toContainText("1,200");
+  await p.evaluate(() => {
+    (window as any).stream_info = { live: false, followers: 20200 };
+  });
+  await btn(p, "Refresh stream").click();
+  await expect(card).toContainText("Offline");
+  await expect(card).not.toContainText("Viewers");
+  await expect(card).toContainText("20,200");
+  await p.keyboard.press("Escape");
+  await expect(p.locator(".tools")).toHaveCount(0);
+  expect(await p.evaluate(() => (window as any).watches)).toBe(1);
+});
+
+test("stream panel polls only while open", async ({ page: p }) => {
+  await enter(p, "demo-room");
+  await p.clock.install();
+  await p.evaluate(() => {
+    (window as any).stream_info = { live: false };
+  });
+  await btn(p, "Stream information").click();
+  await expect(p.locator(".details")).toContainText("Offline");
+  await p.evaluate(() => {
+    (window as any).stream_info = { live: true, viewers: 0 };
+  });
+  await p.clock.fastForward(61000);
+  await expect(p.locator(".details")).toContainText("LIVE");
+  await expect(p.locator(".details dd")).toHaveText("0");
+  await btn(p, "Close tools").click();
+  await p.clock.fastForward(61000);
+  expect(await p.evaluate(() => (window as any).streamCalls)).toBe(2);
 });

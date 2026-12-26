@@ -1,3 +1,12 @@
+import {
+  clearEvents,
+  command,
+  commandHint,
+  isTemplate,
+  setPanel,
+} from "./commands";
+import { createMentions } from "./mentions";
+import type { VisualLine } from "./visuals";
 import { draftFor, saveDraft, pruneDrafts } from "./drafts";
 import type { Tab } from "./dock";
 import { createSignal, Show, onMount, onCleanup } from "solid-js";
@@ -53,6 +62,7 @@ export function Account() {
   async function logout() {
     try {
       await invoke("logout");
+      clearEvents();
       pruneDrafts(username(), []);
       setUsername("");
       fail("");
@@ -162,34 +172,88 @@ export function Account() {
     </>
   );
 }
-export function Composer(props: { tab: Tab }) {
+export function Composer(props: { tab: Tab; lines: VisualLine[] }) {
   return (
     <Show when={username()} keyed>
       {(user) => (
         <Show when={props.tab} keyed>
-          {(tab) => <Editor user={user} tab={tab} />}
+          {(tab) => <Editor user={user} tab={tab} lines={props.lines} />}
         </Show>
       )}
     </Show>
   );
 }
-function Editor(props: { user: string; tab: Tab }) {
+function Editor(props: { user: string; tab: Tab; lines: VisualLine[] }) {
   const { user, tab } = props;
   const state = draftFor(user, tab);
   const draft = () => state.text,
     busy = () => state.busy,
     error = () => state.error;
   const write = (text: string) => saveDraft(user, tab, state, text);
+  let box!: HTMLTextAreaElement;
+  const mentions = createMentions(
+    () => box,
+    () => props.lines,
+    tab.name,
+    write,
+  );
+  const parent = () =>
+    state.reply
+      ? props.lines.find(
+          (m) => m.id === state.reply && !m.filtered && !m.is_deleted,
+        )
+      : undefined;
+  function cancelReply() {
+    if (!busy()) {
+      saveDraft(user, tab, state, draft(), "");
+      box.focus();
+    }
+  }
+  const hint = () => commandHint(tab.name, draft());
   const count = () => Array.from(draft()).length;
-  const disabled = () => busy() || !draft().trim() || count() > 500;
+  const disabled = () =>
+    busy() || (!!state.reply && !parent()) || !draft().trim() || count() > 500;
   async function send() {
     if (disabled()) return;
     const content = draft();
+    mentions.dismiss();
+    const parsed = command(tab.name, content, user, props.lines, state.reply);
+    if (parsed) {
+      if (parsed.error) state.error = parsed.error;
+      else if (parsed.manage) {
+        write("");
+        setPanel({ name: tab.name, commands: true });
+      } else if (parsed.value) {
+        write(parsed.value);
+        box.focus();
+      } else if (parsed.line && parsed.action) {
+        const reply = state.reply;
+        setPanel({
+          name: tab.name,
+          line: parsed.line,
+          review: {
+            actor: user,
+            action: parsed.action,
+            minutes: parsed.minutes,
+            reason: parsed.reason,
+            done: () => {
+              if (draft() === content && state.reply === reply)
+                saveDraft(user, tab, state, "", "");
+            },
+          },
+        });
+      }
+      return;
+    }
     state.busy = true;
     state.error = "";
     try {
-      await invoke("send_chat", { name: tab.name, content });
-      write("");
+      await invoke("send_chat", {
+        name: tab.name,
+        content,
+        ...(state.reply ? { replyToMessageId: state.reply } : {}),
+      });
+      saveDraft(user, tab, state, "", "");
     } catch (e) {
       state.error = message(e);
     } finally {
@@ -199,6 +263,39 @@ function Editor(props: { user: string; tab: Tab }) {
   return (
     <Show when={username()}>
       <div class="composer">
+        <mentions.List />
+        <Show when={hint()}>
+          <aside class="commandHint">{hint()}</aside>
+        </Show>
+        <Show when={state.reply}>
+          <div class="replyBanner">
+            <Show
+              when={parent()}
+              fallback={<span role="alert">{t("staleMessage")}</span>}
+            >
+              {(line) => (
+                <span>
+                  <b>
+                    {i18n.t("replyingTo", { user: line().sender.username })}
+                  </b>{" "}
+                  {line().parts?.length
+                    ? line()
+                        .parts!.map((p) => p.text)
+                        .join("")
+                    : line().content}
+                </span>
+              )}
+            </Show>
+            <button
+              disabled={busy()}
+              aria-label={t("cancelReply")}
+              title={t("cancelReply")}
+              onClick={cancelReply}
+            >
+              ×
+            </button>
+          </div>
+        </Show>
         <Show when={state.unsaved}>
           <aside role="alert">{t("draftUnsaved")}</aside>
         </Show>
@@ -207,19 +304,35 @@ function Editor(props: { user: string; tab: Tab }) {
         </Show>
         <div>
           <textarea
+            ref={box}
+            aria-autocomplete="list"
+            aria-controls={mentions.open() ? mentions.id : undefined}
+            aria-activedescendant={mentions.active()}
             rows="1"
             aria-label={t("write")}
             placeholder={String(i18n.t("writeTo", { channel: tab.name }))}
             value={draft()}
             disabled={busy()}
-            onInput={(e) => write(e.currentTarget.value)}
+            onInput={(e) => {
+              write(e.currentTarget.value);
+              if (e.isComposing) mentions.dismiss();
+              else mentions.refresh();
+            }}
+            onCompositionEnd={mentions.refresh}
+            onBlur={mentions.dismiss}
+            onClick={mentions.refresh}
+            onKeyUp={(e) => {
+              if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key))
+                mentions.refresh();
+            }}
             onKeyDown={(e) => {
-              if (
-                e.key === "Enter" &&
-                !e.shiftKey &&
-                !e.isComposing &&
-                !e.repeat
-              ) {
+              if (e.isComposing || e.keyCode === 229 || mentions.key(e)) return;
+              if (e.key === "Escape" && state.reply) {
+                e.preventDefault();
+                cancelReply();
+                return;
+              }
+              if (e.key === "Enter" && !e.shiftKey && !e.repeat) {
                 e.preventDefault();
                 void send();
               }
@@ -229,7 +342,15 @@ function Editor(props: { user: string; tab: Tab }) {
             <small>{count()}/500</small>
           </Show>
           <button class="primary" disabled={disabled()} onClick={send}>
-            {t(busy() ? "sending" : "send")}
+            {t(
+              busy()
+                ? "sending"
+                : isTemplate(tab.name, draft())
+                  ? "expandCommand"
+                  : draft().trimStart().startsWith("/")
+                    ? "reviewCommand"
+                    : "send",
+            )}
           </button>
         </div>
       </div>

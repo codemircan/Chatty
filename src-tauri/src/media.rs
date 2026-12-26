@@ -22,7 +22,10 @@ pub fn allowed(s: &str) -> bool {
     }
     let path = u.path();
     match u.host_str().unwrap_or_default() {
-        "files.kick.com" => path.starts_with("/emotes/"),
+        "files.kick.com" => {
+            path.starts_with("/emotes/")
+                || (path.starts_with("/images/user/") && path.contains("/profile_image/"))
+        }
         "ext.cdn.kick.com" => path.starts_with("/chat/badges/"),
         "cdn.7tv.app" => ["/emote/", "/badge/", "/paint/"]
             .iter()

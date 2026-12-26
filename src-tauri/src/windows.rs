@@ -130,6 +130,7 @@ mod tests {
     async fn shared_stream_lifetime() {
         let state = State {
             rooms: Default::default(),
+            filters: Default::default(),
             archive: Default::default(),
             client: Client::new(),
         };
@@ -184,6 +185,7 @@ fn native_popout() {
     ctx.config_mut().app.windows.clear();
     let state = State {
         rooms: Default::default(),
+        filters: Default::default(),
         archive: Default::default(),
         client: Client::new(),
     };

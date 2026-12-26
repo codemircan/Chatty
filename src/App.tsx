@@ -1,3 +1,4 @@
+import { flash, highlight, personal, preferences } from "./highlights";
 import { createMessageActions } from "./messageActions";
 import { draftFor, pruneDrafts } from "./drafts";
 import { Titlebar } from "./Titlebar";
@@ -48,22 +49,29 @@ function timestamp(value: string) {
   const ms = Date.parse(value);
   return Number.isFinite(ms) ? time.format(ms) : "—";
 }
-function History(props: { name: string; lines: Line[]; detached?: boolean }) {
+function History(props: {
+  name: string;
+  lines: Line[];
+  tab?: Tab;
+  who?: string;
+}) {
   let el!: HTMLDivElement;
   const [paused, pause] = createSignal(false);
-  const incoming = createMemo(() => props.lines);
+  const incoming = createMemo(() => props.lines.filter((l) => !l.ignored));
   const actions = createMessageActions(
     props.name,
     incoming,
     () => el,
-    !props.detached,
+    () => props.tab,
   );
   const held = () => paused() || !!actions.menu();
   const rows = createMemo<Line[]>((previous) => {
     const next = incoming();
     if (!held() || !previous.length || !next.length) return next;
-    const changed = new Map(next.map((row) => [row.id, row]));
-    return previous.map((row) => changed.get(row.id) ?? row);
+    const changed = new Map(props.lines.map((row) => [row.id, row]));
+    return previous
+      .map((row) => changed.get(row.id) ?? row)
+      .filter((row) => !row.ignored);
   }, []);
   const list = createVirtualizer({
     get count() {
@@ -143,6 +151,11 @@ function History(props: { name: string; lines: Line[]; detached?: boolean }) {
                         )
                           actions.open(e, line());
                       }}
+                      class={highlight(
+                        props.name,
+                        line(),
+                        props.who ?? username(),
+                      )}
                       data-index={item.index}
                       ref={(node) => list.measureElement(node)}
                       style={{ transform: "translateY(" + item.start + "px)" }}
@@ -211,7 +224,7 @@ function Detached(p: { name: string }) {
   return (
     <main class="detached">
       <Titlebar channel={p.name} status={status()} />
-      <History detached name={p.name} lines={rows()} />
+      <History name={p.name} lines={rows()} />
       <Drawer
         lines={() => rows()}
         patch={(_, fn) => setRows((old) => old.map(fn))}
@@ -299,21 +312,31 @@ export default function App() {
   function key(g: Group, name: string) {
     return g.id + "/" + name;
   }
+  const [alert, setAlert] = createSignal<{
+    name: string;
+    id: string;
+    user: string;
+  }>();
+  let timer: number | undefined;
+  onCleanup(() => clearTimeout(timer));
   function notify(name: string, lines: Line[]) {
+    const who = d.mention || username();
+    const hit = lines.find(
+      (l) =>
+        highlight(name, l, who) &&
+        l.sender.username.toLowerCase() !== username().toLowerCase(),
+    );
+    if (hit && preferences(name).alerts) {
+      setAlert({ name, id: hit.id, user: hit.sender.username });
+      clearTimeout(timer);
+      timer = window.setTimeout(() => setAlert(), 6000);
+      flash();
+    }
     for (const g of d.groups)
       if (g.active !== name && g.tabs.some((t) => t.name === name)) {
         const k = key(g, name);
         unread[k] = (unread[k] ?? 0) + lines.length;
-        if (
-          d.mention &&
-          lines.some((l) =>
-            l.content
-              .toLowerCase()
-              .match(/@[a-z0-9_-]+/g)
-              ?.includes("@" + d.mention.toLowerCase()),
-          )
-        )
-          mentions[k] = true;
+        if (hit || lines.some((l) => personal(l, who))) mentions[k] = true;
       }
   }
   function activate(g: Group, name: string) {
@@ -597,14 +620,7 @@ export default function App() {
     }
   }
   function matchesMention(l: Line) {
-    const who = (d.mention || username()).toLowerCase();
-    if (!who || l.is_deleted || l.filtered) return false;
-    return (
-      l.content
-        .toLowerCase()
-        .match(/@[a-z0-9_-]+/g)
-        ?.includes("@" + who) ?? false
-    );
+    return personal(l, d.mention || username());
   }
   function shortcuts(e: KeyboardEvent) {
     if (surface()) {
@@ -674,6 +690,36 @@ export default function App() {
   return (
     <main onPointerDown={() => setMenu()}>
       <Titlebar />
+      <Show when={alert()} keyed>
+        {(a) => (
+          <Show
+            when={
+              tabs()[a.name]?.some(
+                (l) => l.id === a.id && !l.filtered && !l.is_deleted,
+              ) && preferences(a.name).alerts
+            }
+          >
+            <aside class="chatAlert" role="status">
+              <button
+                onClick={() => {
+                  const g = d.groups.find(
+                    (g) =>
+                      !g.mentionsOnly &&
+                      g.tabs.some((tab) => tab.name === a.name),
+                  );
+                  if (g) activate(g, a.name);
+                  setAlert();
+                }}
+              >
+                ✦ {a.name} · @{a.user}
+              </button>
+              <button aria-label={t("dismissAlert")} onClick={() => setAlert()}>
+                ×
+              </button>
+            </aside>
+          </Show>
+        )}
+      </Show>
       <header class="top">
         <div class="utilities">
           <For each={["messages", "archive", "layouts"]}>
@@ -773,7 +819,9 @@ export default function App() {
                               </Show>
                               <Show
                                 when={
-                                  username() && draftFor(username(), tab).text
+                                  username() &&
+                                  (draftFor(username(), tab).text ||
+                                    draftFor(username(), tab).reply)
                                 }
                               >
                                 <span
@@ -876,7 +924,14 @@ export default function App() {
                       {(name) => (
                         <>
                           <header>
-                            <b>{name}</b>
+                            <button
+                              class="streamButton"
+                              aria-label={t("streamInfo")}
+                              title={t("streamInfo")}
+                              onClick={() => setPanel({ name, stream: true })}
+                            >
+                              <b>{name}</b> ⓘ
+                            </button>
                             <span
                               class="connection"
                               data-state={currentStatus(name)}
@@ -908,6 +963,8 @@ export default function App() {
                             </button>
                           </Show>
                           <History
+                            who={d.mention || username()}
+                            tab={current()}
                             name={name}
                             lines={
                               g.mentionsOnly
@@ -915,7 +972,10 @@ export default function App() {
                                 : (tabs()[name] ?? [])
                             }
                           />
-                          <Composer tab={current()!} />
+                          <Composer
+                            tab={current()!}
+                            lines={tabs()[name] ?? []}
+                          />
                         </>
                       )}
                     </Show>
@@ -958,6 +1018,7 @@ export default function App() {
         <aside role="alert">{t(error())}</aside>
       </Show>
       <Drawer
+        onLive={(name, live) => (broadcast[name] = live)}
         lines={(name) => tabs()[name] ?? []}
         patch={(name, fn) =>
           setTabs((prev) =>
