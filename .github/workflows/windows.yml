@@ -1,0 +1,54 @@
+name: Publish verified Windows 0.1.1
+on:
+  push:
+    branches: [release/windows-0.1.1]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: codemircan/Chatty
+    steps:
+      - name: Assemble the locally signed files and verify checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import base64, json, subprocess
+          files = {"Chatty_0.1.1_x64-setup.exe":["0b57e30da909334653c325310aadfe95dd6ed4f2","ac99f84fd208c57888e287fef201587363ec18ef","1f4a89b21c883d60a93f6a0e14daa42351d2bcda","16f810b125ee092458eaaa793428d4983cedbcc3","f76657a8427e172af424f685ec49829afc3d6440","5ef90e46cf644d92f16d809f3605e3ec9a82ee13"],"chatty.exe":["df187c7cfd39f79eef6bdbc3f6d5b770ff5f40cd","9250ddcf8a3067628f1db1b4c4361ac2d50de55b","7d4bf781bd8b397b22e0d03bfb639d9fa03b1b1a","9d1fdb51256075c6992fe06ecbf0e948985d4b25","a8e0321521a18cddacb6c15b2f418ac1e68b7ecf","afafe8184306fd5189a978c355bc163c420ea73c","75b4cb73c057b9e5e9889990a660711961eb9d5e","19d841a2ae9b7f12eef812232d8bd74814bed4f2","bea26049e1496587eeaad8b0755428cab8306aad","57c4ef863625d6f838ff57bc4c3bfae46e8d1a70","6001a97474dbed020d13664b92a32acf1419fa6a","1264ef268275b6b4e589bf18020db92c1ed5d06f","75d215954d423086ab70fc6175f04c38e63c3dcd","93b10383cbeb543f7bc4a679c174330637f19c76","72806e3e50057bf822da5b1dfb7d21ba45a054bb","fc167f5c6952187063a286aecb7dda349db247b4"],"Chatty_0.1.1_x64-setup.exe.sig":["53598a3d83b5bf7e5c9d56087554173a9cde57c0"],"latest.json":["77778c9a7c64dcee15d3c75cb871211b9dad3b3d"],"SHA256SUMS.txt":["36190fec1cf8bd662d60bef7021b6c31efed2347"]}
+          for name, parts in files.items():
+              with open(name, 'wb') as out:
+                  for part in parts:
+                      response = json.loads(subprocess.check_output(['gh','api','repos/codemircan/Chatty/git/blobs/'+part]))
+                      assert response['sha'] == part
+                      out.write(base64.b64decode(response['content']))
+          manifest = json.load(open('latest.json'))
+          assert manifest['version'] == '0.1.1'
+          platform = manifest['platforms']['windows-x86_64']
+          assert platform['signature'] == open('Chatty_0.1.1_x64-setup.exe.sig').read().strip()
+          assert platform['url'] == 'https://github.com/codemircan/Chatty/releases/download/v0.1.1/Chatty_0.1.1_x64-setup.exe'
+          PY
+          echo 'e97b2aedada7b744881f001eb9669ba8a4df7631f4d11424c2abe91d0e88e214  SHA256SUMS.txt' | sha256sum -c -
+          sha256sum -c SHA256SUMS.txt
+      - name: Publish all five files together
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/codemircan/Chatty/commits/main --jq .sha)" = 'cea0b1f337a8678a4882169d92ab0688fa67e6c4'
+          cat > notes.md <<'NOTES'
+          ## Chatty 0.1.1 for Windows x64
+
+          Download **Chatty_0.1.1_x64-setup.exe** and run it after closing Chatty. Users on 0.1.0 need to upgrade manually once. The standalone chatty.exe requires Microsoft Edge WebView2.
+
+          - New Chatty logo and compact dark title bar for the main window and detached chats.
+          - Improved scrolling during bursts of incoming messages.
+          - The main window now checks for updates at launch and every six hours. Use the footer to check manually. You choose when to install and restart.
+
+          **Verification** — The updater checks both the package signature and the signed version. The Windows executables do not have an Authenticode publisher certificate, so Windows may display a reputation warning. Compare downloads against SHA256SUMS.txt. The .sig and latest.json files are for the updater.
+
+          [Setup and usage](https://github.com/codemircan/Chatty/blob/v0.1.1/README.md)
+          NOTES
+          gh release create v0.1.1 Chatty_0.1.1_x64-setup.exe Chatty_0.1.1_x64-setup.exe.sig chatty.exe latest.json SHA256SUMS.txt --target cea0b1f337a8678a4882169d92ab0688fa67e6c4 --title "Chatty v0.1.1 for Windows x64" --notes-file notes.md --latest
