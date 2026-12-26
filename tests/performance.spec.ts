@@ -89,7 +89,7 @@ test("sustains 1,000 messages/s with bounded DOM and follows newest messages", a
   await expect(page.locator("article").last()).toContainText("Newest message");
   await expect(page.locator("article").last()).toBeInViewport();
   await page.setViewportSize({ width: 400, height: 360 });
-  await page.getByRole("button", { name: "Chat appearance" }).click();
+  await page.getByRole("button", { name: "Settings" }).click();
   for (const name of ["Compact rows", "Larger chat text"])
     await page.getByLabel(name).check();
   await page.getByRole("button", { name: "Close settings" }).click();

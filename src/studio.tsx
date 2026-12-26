@@ -29,6 +29,9 @@ type Props = {
   lines: (name: string) => VisualLine[];
   patch: (name: string, fn: (line: VisualLine) => VisualLine) => void;
 };
+function focusSection(el: HTMLElement, active: boolean) {
+  if (active) queueMicrotask(() => el.scrollIntoView({ block: "start" }));
+}
 export function Drawer(p: Props) {
   function escape(e: KeyboardEvent) {
     if (e.key === "Escape") setPanel();
@@ -259,7 +262,13 @@ function Tools(p: Props & { target: Panel }) {
               <Show when={canMod()}>
                 <ModHistory name={name} actor={username()} />
               </Show>
-              <h3>{t("highlightTitle")}</h3>
+              <h3
+                ref={(el) =>
+                  focusSection(el, p.target.focus === "highlightTitle")
+                }
+              >
+                {t("highlightTitle")}
+              </h3>
               <label>
                 {t("keywords")}
                 <input
@@ -284,7 +293,11 @@ function Tools(p: Props & { target: Panel }) {
                 />{" "}
                 {t("highlightAlerts")}
               </label>
-              <h3>{t("filterTitle")}</h3>
+              <h3
+                ref={(el) => focusSection(el, p.target.focus === "filterTitle")}
+              >
+                {t("filterTitle")}
+              </h3>
               <label>
                 {t("ignoreList")}
                 <input
@@ -309,7 +322,9 @@ function Tools(p: Props & { target: Panel }) {
               >
                 {t("apply")}
               </button>
-              <h3>{t("obsTitle")}</h3>
+              <h3 ref={(el) => focusSection(el, p.target.focus === "obsTitle")}>
+                {t("obsTitle")}
+              </h3>
               <p>{t("obsHint")}</p>
               <Show when={url()}>
                 <input

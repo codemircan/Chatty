@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { createSignal, onCleanup, onMount, Show } from "solid-js";
 import i18n from "i18next";
 
-export function Updates() {
+export function Updates(props: { manualOnly?: boolean }) {
   const [state, setState] = createSignal("updatesCheck");
   const [version, setVersion] = createSignal("");
   const [confirm, setConfirm] = createSignal(false);
@@ -38,6 +38,7 @@ export function Updates() {
     }
   }
   onMount(() => {
+    if (props.manualOnly) return;
     void check();
     const timer = setInterval(() => {
       if (!version()) void check();

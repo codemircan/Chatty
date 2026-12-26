@@ -165,11 +165,15 @@ async fn get<T: serde::de::DeserializeOwned>(
 }
 async fn fetch(client: &Client, name: &str) -> Result<(Channel, Vec<Line>), &'static str> {
     let room: Channel = get(client, name.into()).await?;
-    let mut page: History = get(client, format!("{}/messages", room.chatroom.id)).await?;
+    let mut page: History = get(client, history_path(&room)).await?;
     page.data
         .messages
         .sort_by(|a, b| a.created_at.cmp(&b.created_at));
     Ok((room, page.data.messages))
+}
+fn history_path(channel: &Channel) -> String {
+    // REST history uses the channel ID. Only the live topic uses the chatroom ID.
+    format!("{}/messages", channel.id)
 }
 #[tauri::command]
 async fn recent(
@@ -483,16 +487,23 @@ mod tests {
         assert!(b.ids.contains("1"));
         assert!(!b.ids.contains("2"));
     }
+    #[test]
+    fn history_uses_channel_id_when_room_differs() {
+        let channel: Channel =
+            serde_json::from_str(r#"{"id":25194447,"chatroom":{"id":24906135}}"#).unwrap();
+        assert_eq!(history_path(&channel), "25194447/messages");
+    }
     #[tokio::test]
     #[ignore]
     async fn kick_history() {
+        let slug = std::env::var("CHATTY_TEST_CHANNEL").unwrap_or("xqc".into());
         assert!(
             !fetch(
                 &Client::builder()
                     .user_agent(concat!("Chatty/", env!("CARGO_PKG_VERSION")))
                     .build()
                     .unwrap(),
-                "xqc"
+                &slug
             )
             .await
             .unwrap()

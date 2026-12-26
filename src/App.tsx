@@ -1,3 +1,4 @@
+import { Settings, openSettings, settingsOpen } from "./Settings";
 import { PreviewHold } from "./links";
 import { flash, highlight, personal, preferences } from "./highlights";
 import { createMessageActions } from "./messageActions";
@@ -8,7 +9,7 @@ import { ArchiveIndicator, Library, surface, display } from "./library";
 import { preset, type Layout } from "./dock";
 import { Drawer, setPanel, panel, activeOverlay, forgetTools } from "./studio";
 import { Account, Composer, username, accountOpen } from "./account";
-import { VisualMessage, VisualSettings, type VisualLine } from "./visuals";
+import { VisualMessage, type VisualLine } from "./visuals";
 import { createMutable } from "solid-js/store";
 import { createMemo, onCleanup, batch, Index } from "solid-js";
 import {
@@ -655,6 +656,7 @@ export default function App() {
     return personal(l, d.mention || username());
   }
   function shortcuts(e: KeyboardEvent) {
+    if (settingsOpen()) return;
     if (surface()) {
       if (e.key === "Escape") display("");
       return;
@@ -670,7 +672,8 @@ export default function App() {
       i = g.tabs.findIndex((t) => t.name === g.active),
       t = g.tabs[i],
       k = e.key.toLowerCase();
-    if (k === "f") display("messages");
+    if (k === ",") openSettings();
+    else if (k === "f") display("messages");
     else if (k === "t" && e.shiftKey) {
       const b = closed.pop();
       if (b) void open(b.name, g, b);
@@ -797,7 +800,7 @@ export default function App() {
         >
           @
         </button>
-        <VisualSettings />
+        <Settings channel={focused().active} />
         <Account />
       </header>
       <div class="board" ref={board}>

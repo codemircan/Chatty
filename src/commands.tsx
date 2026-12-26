@@ -16,6 +16,7 @@ type Panel = {
   line?: VisualLine;
   stream?: boolean;
   commands?: boolean;
+  focus?: "highlightTitle" | "filterTitle" | "obsTitle";
   review?: Review;
 };
 export const [panel, setPanel] = createSignal<Panel>();

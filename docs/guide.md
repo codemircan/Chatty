@@ -26,11 +26,19 @@ Enter a name in Layouts to save the current workspace in local WebView storage. 
 
 ## Reading busy chats
 
-Scroll up to hold the current rows while new messages arrive. Select **Jump to latest** to resume following the stream. Each paused panel retains up to 1,000 additional row references. Messages that have left the channel buffer can no longer reflect later edits or moderation events. **Chat appearance** saves compact spacing and larger text independently on this device.
+Scroll up to hold the current rows while new messages arrive. Select **Jump to latest** to resume following the stream. Each paused panel retains up to 1,000 additional row references. Messages that have left the channel buffer can no longer reflect later edits or moderation events. **Settings → Chat** saves compact spacing and larger text independently on this device.
 
-## Chat appearance
+## Settings
 
-Open **Chat appearance** in the top toolbar. Emotes, animated images and chat badges can be toggled independently. Reduced motion is respected on first launch. Preferences are persisted in WebView local storage. Disabling rendering does not disable catalog updates.
+Select the sliders in the top toolbar or press **Ctrl + ,**. Search by setting or category. Channel shortcuts open the tools for the active tab. Press **Escape** to close Settings.
+
+Under **Appearance**, choose **Dark** (default), **Light** or **System**. System tracks the Windows app theme. Open chat windows share these preferences.
+
+**Advanced** exports theme, chat density, text size, emote, badge and link preferences as JSON. Import and reset require confirmation. Check enabled options before applying a file, especially those that contact other sites. Accounts, channel rules, commands, layouts, drafts and archives are excluded.
+
+### Chat appearance
+
+Emotes, animated images and chat badges can be toggled independently. Reduced motion is respected on first launch. Preferences are persisted in WebView local storage. Disabling rendering does not disable catalog updates.
 
 Kick markers and Kick badges are parsed locally. Global 7TV, BetterTTV and FrankerFaceZ catalogs load in the background along with the 7TV set for the channel owner. A 7TV channel alias takes priority over global 7TV, BTTV and FFZ codes. Chatty does not assume that Kick and Twitch accounts with the same name belong to the same person.
 
@@ -44,9 +52,9 @@ Blue web links open in the system browser. Hover over a link or focus it with th
 
 For YouTube watch, Shorts, live, embed and `youtu.be` links, Chatty requests the title and channel from YouTube oEmbed and a still image from YouTube’s thumbnail host. Only the video ID is used for these requests. Clicking the link preserves the original timestamp and playlist.
 
-Hovering a public X or Twitter post pauses automatic scrolling in that panel while the link is active. Chatty reads the post text through X's oEmbed service. For posts with media, Chatty can send the numeric post ID to FxTwitter and fetch a still image from X's image host. Videos show a cover and duration when available. Click the link to watch in your browser. Disable **X media covers via FxTwitter** in Chat appearance for text-only X previews.
+Hovering a public X or Twitter post pauses automatic scrolling in that panel while the link is active. Chatty reads the post text through X's oEmbed service. For posts with media, Chatty can send the numeric post ID to FxTwitter and fetch a still image from X's image host. Videos show a cover and duration when available. Click the link to watch in your browser. Disable **X media covers via FxTwitter** in Settings → Links & Media for text-only X previews.
 
-Previews are enabled by default. Turn off **Chat appearance → Link previews on hover** to keep links clickable without requesting previews. Preview requests contact the destination and potentially its redirects and image host, which can see your IP address. Chatty uses a separate client without your Kick login and keeps up to 48 previews per window in memory for reuse within five minutes.
+Previews are enabled by default. Turn off **Settings → Links & Media → Link previews on hover** to keep links clickable without requesting previews. Preview requests contact the destination and potentially its redirects and image host, which can see your IP address. Chatty uses a separate client without your Kick login and keeps up to 48 previews per window in memory for reuse within five minutes.
 
 ## Sign in and send messages
 

@@ -381,7 +381,7 @@ test("visual assets, sharing, motion, consent and fallback", async ({
     images: 2,
     profiles: 0,
   });
-  await btn(p, "Chat appearance").click();
+  await btn(p, "Settings").click();
   await p.getByLabel("7TV paints and badges").check();
   await expect(p.locator("bdi.painted")).toBeVisible();
   await expect(p.locator("img.badge")).toHaveCount(2);
@@ -403,7 +403,7 @@ test("visual assets, sharing, motion, consent and fallback", async ({
   await expect(p.locator("img.badge")).toHaveCount(0);
   await btn(p, "Close settings").click();
   await p.reload();
-  await btn(p, "Chat appearance").click();
+  await btn(p, "Settings").click();
   for (const label of ["Emotes", "Chat badges", "Animated images"])
     await expect(p.getByLabel(label, { exact: true })).not.toBeChecked();
   await expect(p.getByLabel("7TV paints and badges")).toBeChecked();
@@ -1332,4 +1332,93 @@ test("reply-targeted deletion cancels on stale messages and bans need confirmati
   await expect(btn(p, "Delete message")).toHaveCount(0);
   expect(await p.evaluate(() => (window as any).actions)).toBeUndefined();
   expect(await p.evaluate(() => (window as any).sent)).toBeUndefined();
+});
+
+test("settings theme, search, keyboard and channel navigation", async ({
+  page: p,
+}) => {
+  await enter(p, "one");
+  await p.keyboard.press("Control+,");
+  const root = p.locator("html");
+  await btn(p, "Light").click();
+  await expect(root).toHaveCSS("background-color", "rgb(255, 255, 255)");
+  await p.keyboard.press("Escape");
+  await p.reload();
+  await expect(root).toHaveAttribute("data-theme", "light");
+  await btn(p, "Settings").click();
+  await btn(p, "System").click();
+  await p.emulateMedia({ colorScheme: "dark" });
+  await expect(root).toHaveAttribute("data-theme", "dark");
+  await p.emulateMedia({ colorScheme: "light" });
+  await expect(root).toHaveAttribute("data-theme", "light");
+  await p.setViewportSize({ width: 380, height: 580 });
+  const dialog = p.locator("dialog.settings");
+  expect(
+    await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth),
+  ).toBeTruthy();
+  await p.getByLabel("Search settings").fill("ignored");
+  await expect(btn(p, "Light")).toHaveCount(0);
+  await dialog.getByText("Edit settings", { exact: false }).click();
+  await expect(
+    p.getByText("Filters & ignored users", { exact: true }),
+  ).toBeVisible();
+});
+test("appearance backup is scoped, validated and confirmed", async ({
+  page: p,
+}) => {
+  await p.evaluate(() => localStorage.setItem("unrelated", "private"));
+  await btn(p, "Settings").click();
+  await btn(p, "Light").click();
+  await p.getByLabel("Compact rows").check();
+  const result = p.waitForEvent("download");
+  await btn(p, "Export JSON").click();
+  const download = await result;
+  const data = JSON.parse(
+    await (
+      await import("node:fs/promises")
+    ).readFile(await download.path(), "utf8"),
+  );
+  expect(JSON.stringify(data)).not.toContain("private");
+  expect(data.options.compactChat).toBe(true);
+  await btn(p, "Reset appearance").click();
+  await btn(p, "Apply changes").click();
+  await expect(p.locator("html")).toHaveAttribute("data-theme", "dark");
+  const input = p.locator("dialog input[type=file]");
+  await input.setInputFiles({
+    name: "bad.json",
+    mimeType: "application/json",
+    buffer: Buffer.from("{}"),
+  });
+  await expect(p.getByText(/Invalid Chatty appearance/)).toBeVisible();
+  await input.setInputFiles(await download.path());
+  await btn(p, "Apply changes").click();
+  await expect(p.locator("html")).toHaveAttribute("data-theme", "light");
+  await expect(p.getByLabel("Compact rows")).toBeChecked();
+});
+
+test("open popout follows theme and density changes without reload", async ({
+  page,
+}) => {
+  const other = await page.context().newPage();
+  await other.addInitScript(() =>
+    Object.assign(window, {
+      __TAURI_INTERNALS__: {
+        transformCallback: () => 1,
+        invoke: async () => null,
+      },
+    }),
+  );
+  await other.goto("/?chat=one");
+  await expect(other.locator("main.detached")).toBeVisible();
+  await btn(page, "Settings").click();
+  await btn(page, "Light").click();
+  await page.getByLabel("Compact rows").check();
+  await expect(other.locator("html")).toHaveAttribute("data-theme", "light");
+  await expect(other.locator("html")).toHaveClass(/compact/);
+  await btn(page, "Dark").click();
+  await expect(other.locator("html")).toHaveCSS(
+    "background-color",
+    "rgb(16, 17, 19)",
+  );
+  await other.close();
 });

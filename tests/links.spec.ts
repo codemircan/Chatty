@@ -108,7 +108,7 @@ test("blue URLs, safe text preview, external opening and dismissal", async ({
   expect(await page.evaluate(() => (window as any).lookups.length)).toBe(2);
 });
 test("previews can be disabled independently of links", async ({ page }) => {
-  await page.getByRole("button", { name: "Chat appearance" }).click();
+  await page.getByRole("button", { name: "Settings" }).click();
   await page.getByLabel("Link previews on hover").uncheck();
   await page.getByRole("button", { name: "Close settings" }).click();
   await page.locator("article a").first().hover();
@@ -169,7 +169,7 @@ test("X video preview stays mounted across chat batches and unrelated scrolling"
 test("text-only X previews skip media and disappear on deletion", async ({
   page,
 }) => {
-  await page.getByRole("button", { name: "Chat appearance" }).click();
+  await page.getByRole("button", { name: "Settings" }).click();
   await page.getByLabel("X media covers via FxTwitter").uncheck();
   await page.getByRole("button", { name: "Close settings" }).click();
   await page.evaluate(() =>

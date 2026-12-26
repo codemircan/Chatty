@@ -18,6 +18,7 @@ const message = (e: unknown) =>
 export const [username, setUsername] = createSignal("");
 const [dialog, show] = createSignal(false);
 export const accountOpen = dialog;
+export const openAccount = () => show(true);
 export function Account() {
   const [loading, setLoading] = createSignal(true),
     [pending, setPending] = createSignal(false),

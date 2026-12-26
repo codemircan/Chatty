@@ -66,7 +66,9 @@ To send messages, [connect your Kick developer application](docs/guide.md#sign-i
 
 ## Privacy and storage
 
-The [message archive](docs/guide.md#archive-and-message-search) is off by default. If enabled, it stores messages in an unencrypted local database. Drafts and custom commands are also stored locally. Hover previews can contact external sites. You can disable them under **Chat appearance**.
+Open **Settings** with **Ctrl + ,** to switch between Dark, Light and System themes, search preferences or manage the active channel. [Settings guide](docs/guide.md#settings)
+
+The [message archive](docs/guide.md#archive-and-message-search) is off by default. If enabled, it stores messages in an unencrypted local database. Drafts and custom commands are also stored locally. Hover previews can contact external sites. You can disable them under **Settings → Links & Media**.
 
 Chatty is an independent project. Some features use unofficial Kick endpoints and may stop working if those endpoints change.
 

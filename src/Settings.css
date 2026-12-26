@@ -1,0 +1,173 @@
+.settings {
+  margin: auto;
+  width: min(820px, 96vw);
+  height: min(670px, 92vh);
+  color: var(--text);
+  background: var(--canvas);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  box-shadow: 0 18px 80px #0004;
+  overflow: hidden;
+  font-size: 14px;
+}
+.settings[open] {
+  display: grid;
+  grid-template-columns: 205px 1fr;
+  grid-template-rows: auto minmax(0, 1fr);
+}
+.settings::backdrop {
+  background: #080e1880;
+}
+.settingsHead,
+.settingsMenu {
+  background: var(--surface);
+}
+.settingsHead {
+  grid-column: 1/-1;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--line);
+}
+.settingsHead strong {
+  font-size: 19px;
+  flex: 1;
+}
+.settingsHead input {
+  width: min(45vw, 290px);
+  padding: 8px 12px;
+}
+.settingsHead button {
+  font-size: 22px;
+  line-height: 1;
+  padding: 6px 9px;
+}
+.settingsMenu,
+.settingsBody {
+  overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--scroll) transparent;
+}
+.settingsMenu {
+  padding: 10px;
+  border-right: 1px solid var(--line);
+}
+.settingsMenu button {
+  display: block;
+  text-align: left;
+  width: 100%;
+  padding: 9px 11px;
+  color: var(--secondary);
+}
+.settingsMenu button[aria-current="true"],
+.themeOptions button[aria-pressed="true"] {
+  background: var(--tint);
+  color: var(--accent);
+  font-weight: 600;
+}
+.settingsBody {
+  padding: 0 24px 20px;
+  scroll-padding: 16px;
+}
+.settingGroup {
+  padding: 18px 0;
+  border-bottom: 1px solid var(--line);
+}
+.settingGroup h2 {
+  font-size: 16px;
+  font-weight: 650;
+  margin-bottom: 10px;
+}
+.settingGroup p {
+  font-size: 13px;
+  color: var(--muted);
+  text-align: left;
+  margin: 8px 0;
+  line-height: 1.55;
+}
+.settingGroup button {
+  color: var(--accent);
+  border: 1px solid var(--line);
+  padding: 7px 10px;
+  margin: 3px 5px 3px 0;
+}
+.settingGroup label,
+.shortcut {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  align-items: center;
+  padding: 7px 0;
+}
+.settingGroup label {
+  cursor: pointer;
+}
+.settingGroup input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+.themeOptions {
+  display: flex;
+  gap: 6px;
+}
+.themeOptions button {
+  flex: 1;
+  min-width: 0;
+  color: var(--secondary);
+}
+.themeOptions button[aria-pressed="true"] {
+  border-color: var(--accent);
+}
+.sample {
+  display: block;
+  height: 38px;
+  margin-bottom: 4px;
+  border: 1px solid #8c9ca866;
+  border-radius: 5px;
+  background: #181d24;
+  box-shadow: inset 0 8px #93a2b532;
+  position: relative;
+}
+.sample.Light {
+  background: #fff;
+}
+.sample.System {
+  background: linear-gradient(105deg, #fff 50%, #181d24 50%);
+}
+.sample:before {
+  content: "";
+  position: absolute;
+  left: 12%;
+  top: 15px;
+  width: 36%;
+  height: 4px;
+  border-radius: 4px;
+  background: #26b67c;
+  box-shadow: 0 8px #8996aa;
+}
+@media (max-width: 650px) {
+  .settings[open] {
+    grid-template-columns: 100%;
+    grid-template-rows: auto auto minmax(0, 1fr);
+  }
+  .settingsMenu {
+    display: flex;
+    gap: 4px;
+    padding: 5px;
+    border-bottom: 1px solid var(--line);
+  }
+  .settingsMenu button {
+    white-space: nowrap;
+    width: auto;
+  }
+  .settingsBody {
+    padding-inline: 14px;
+  }
+  .settingsHead {
+    gap: 6px;
+    padding: 10px;
+  }
+}
