@@ -1,3 +1,4 @@
+import { localized } from "./options";
 import { invoke } from "@tauri-apps/api/core";
 import {
   createSignal,
@@ -11,7 +12,6 @@ import {
 } from "solid-js";
 import { Portal } from "solid-js/web";
 import { find } from "linkifyjs";
-import i18n from "i18next";
 
 export const PreviewHold =
   createContext<(anchor: HTMLAnchorElement, active: boolean) => void>();
@@ -41,7 +41,7 @@ function lookup(url: string) {
   return response;
 }
 
-function parse(text: string) {
+export function parse(text: string) {
   if (!text.includes(".")) return [text];
   const parts: (Link | string)[] = [];
   let pos = 0;
@@ -124,8 +124,8 @@ function Card(p: {
           </span>
         </Show>
       </div>
-      <Show when={!p.error} fallback={i18n.t("linkError")}>
-        <Show when={info()} fallback={i18n.t("linkLoading")}>
+      <Show when={!p.error} fallback={localized("linkError")}>
+        <Show when={info()} fallback={localized("linkLoading")}>
           {(data) => (
             <>
               <Show when={data().image}>
@@ -140,7 +140,7 @@ function Card(p: {
               <Show
                 when={!data().title && !data().description && !data().image}
               >
-                {i18n.t("linkUnavailable")}
+                {localized("linkUnavailable")}
               </Show>
             </>
           )}

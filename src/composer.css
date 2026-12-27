@@ -1,0 +1,179 @@
+.message .emote {
+  height: var(--emote-size, 30px);
+  max-width: calc(var(--emote-size, 30px) * 3.7);
+}
+.layered {
+  display: inline-grid;
+  vertical-align: middle;
+  place-items: center;
+}
+.layered .emote {
+  grid-area: 1/1;
+}
+.chatModes {
+  flex-wrap: wrap;
+  font-size: 12px;
+  padding: 2px 0 7px;
+  overflow-wrap: anywhere;
+  color: var(--muted);
+}
+.chatModes span {
+  background: var(--tint);
+  color: var(--accent);
+  border-radius: 6px;
+  padding: 3px 7px;
+}
+.composer .composeRow textarea {
+  resize: none;
+}
+.emoteToggle {
+  padding: 7px;
+  color: var(--accent);
+}
+.picker {
+  position: fixed;
+  z-index: 12;
+  width: min(365px, calc(100% - 12px));
+  max-height: min(440px, calc(100vh - 105px));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border-radius: 14px;
+  padding: 11px;
+  background: var(--raised);
+  border: 1px solid var(--line);
+  box-shadow: 0 9px 35px #0004;
+  overflow: auto;
+  font-size: 13px;
+  text-align: left;
+}
+.picker input {
+  padding: 8px 10px;
+  background: var(--surface);
+}
+.pickerTabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+}
+.picker .pickerTabs button { padding: 5px 5px; }
+.picker button {
+  padding: 5px 8px;
+  font-size: 12px;
+}
+.picker button[aria-pressed="true"] {
+  color: var(--accent);
+  background: var(--tint);
+}
+.emoteGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(44px, 1fr));
+  gap: 4px;
+  overflow: auto;
+  min-height: 55px;
+  height: 230px;
+  align-content: start;
+  scrollbar-width: thin;
+}
+.emoteGrid .tile {
+  position: relative;
+  height: 44px;
+  padding: 3px;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.emoteGrid .tile span,
+.emoteGrid .tile small {
+  position: absolute;
+  top: 0;
+  right: 1px;
+  font-weight: 700;
+  color: #ffc533;
+  background: #191d26;
+  border-radius: 4px;
+  font-size: 11px;
+  padding: 0 2px;
+}
+.emoteGrid .tile small {
+  top: auto;
+  bottom: 0;
+  font-size: 9px;
+  color: white;
+}
+.emoteGrid .more,
+.emoteGrid > small {
+  grid-column: 1/-1;
+}
+.tile .emote {
+  height: 34px;
+  max-width: 100%;
+}
+.emoteInfo {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 10px;
+  min-height: 63px;
+  border-top: 1px solid var(--line);
+  padding-top: 6px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.emoteInfo b {
+  color: var(--text);
+}
+.emoteInfo .emote {
+  height: 56px;
+  max-width: 85px;
+}
+.emoteInfo button {
+  margin-left: auto;
+  font-size: 20px;
+}
+.settings .settingGroup input[type="range"] {
+  width: 42%;
+  padding: 0;
+  accent-color: var(--accent);
+}
+.completions .emote {
+  height: 22px;
+}
+.tools input[type="color"] {
+  padding: 2px;
+  height: 34px;
+}
+.composer [role="alert"] button {
+  color: var(--accent);
+  padding: 3px 8px;
+}
+
+.emoteHover {
+  position: fixed;
+  display: grid;
+  justify-items: center;
+  pointer-events: none;
+  z-index: 44;
+  background: var(--raised);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: 0 6px 20px #0005;
+  padding: 8px;
+  width: 160px;
+  font-size: 13px;
+}
+.emoteHover img {
+  height: 80px;
+  max-width: 136px;
+  object-fit: contain;
+}
+.emoteHover strong {
+  max-width: 140px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.emoteHover small {
+  color: var(--muted);
+}
+
+@media(max-height:460px){.picker{gap:4px;padding:7px}.picker .emoteInfo{min-height:36px;padding:0}.emoteInfo .emote{height:34px}.pickerTabs{justify-content:space-between}.picker .pickerTabs button{padding:3px 4px}.picker input{padding:5px 9px}}

@@ -1,17 +1,22 @@
+import { localized } from "./options";
+import { advanced, Saved, Storage, Around, ExportRows } from "./searchTools";
+import { MessageBody, type VisualLine } from "./visuals";
 import { createSignal, For, Show, onMount, onCleanup } from "solid-js";
 import { invoke } from "@tauri-apps/api/core";
 import i18n from "i18next";
 import { restore, type Layout } from "./dock";
-const t = (s: string) => String(i18n.t(s));
+const t = (s: string) => String(localized(s));
 type Config = { enabled: boolean; days: number };
-type Hit = {
+export type Hit = {
+  parts?: VisualLine["parts"];
   channel: string;
   user: string;
   text: string;
   time: number;
   id: string;
 };
-type Filter = {
+export type Filter = {
+  has?: string;
   archive: boolean;
   channel: string;
   user: string;
@@ -109,14 +114,16 @@ export function Library(p: {
   function submit(form: HTMLFormElement) {
     const data = new FormData(form),
       field = (k: string) => String(data.get(k) ?? "");
-    void find({
-      archive: field("source") === "archive",
-      user: field("user"),
-      text: field("text"),
-      channel: field("channel"),
-      after: date(field("from")),
-      before: date(field("to"), true),
-    });
+    void find(
+      advanced({
+        archive: field("source") === "archive",
+        user: field("user"),
+        text: field("text"),
+        channel: field("channel"),
+        after: date(field("from")),
+        before: date(field("to"), true),
+      }),
+    );
   }
   function save() {
     const key = "workspace:" + title().trim();
@@ -157,6 +164,9 @@ export function Library(p: {
         </Show>
         <Show when={surface() === "archive"}>
           <p>{t("archiveHint")}</p>
+          <Show when={p.channel}>
+            <Storage channel={p.channel} enabled={enabled()} />
+          </Show>
           <label class="toggle">
             <input
               type="checkbox"
@@ -291,12 +301,22 @@ export function Library(p: {
             </label>
             <button disabled={busy()}>{t("find")}</button>
           </form>
-          <p>{t("searchHint")}</p>
+          <p>
+            {t("searchHint")}{" "}
+            <code>
+              from: · channel: · has:link · has:emote · after:YYYY-MM-DD ·
+              before:YYYY-MM-DD
+            </code>
+          </p>
+          <Saved last={last()} run={(q) => void find(q)} />
           <Show when={hits()} keyed>
             {(rows) => (
               <>
                 <Show when={!rows.length}>
                   <p>{t("noHits")}</p>
+                </Show>
+                <Show when={rows.length}>
+                  <ExportRows hits={rows} />
                 </Show>
                 <div class="hits">
                   <For each={rows.slice(0, 50)}>
@@ -308,7 +328,13 @@ export function Library(p: {
                         <b>
                           #{row.channel} · {row.user}
                         </b>
-                        <div dir="auto">{row.text}</div>
+                        <div>
+                          <MessageBody
+                            line={{ content: row.text, parts: row.parts }}
+                            needle={last()?.text}
+                          />
+                          <Around row={row} archive={!!last()?.archive} />
+                        </div>
                       </div>
                     )}
                   </For>

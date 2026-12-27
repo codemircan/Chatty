@@ -1,3 +1,4 @@
+import { person } from "./people";
 import { createSignal } from "solid-js";
 import type { VisualLine } from "./visuals";
 import { getCurrentWindow, UserAttentionType } from "@tauri-apps/api/window";
@@ -69,6 +70,7 @@ export function highlight(name: string, l: VisualLine, who: string) {
   if (l.filtered || l.is_deleted) return "";
   const p = preferences(name);
   if (p.mentions && personal(l, who)) return "personal";
+  if (l.regex_hit||person(name, l).highlight) return "keyword";
   if (!p.terms.length) return "";
   const text = l.content.toLowerCase();
   return p.terms.some((term) => text.includes(term)) ? "keyword" : "";

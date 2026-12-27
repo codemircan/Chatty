@@ -30,6 +30,7 @@ impl Default for Settings {
 #[serde(default)]
 pub struct Query {
     pub archive: bool,
+    has: String,
     #[serde(skip)]
     hidden: HashMap<String, studio::Rules>,
     channel: String,
@@ -41,7 +42,8 @@ pub struct Query {
 }
 impl Query {
     fn normalize(&mut self) -> Result<()> {
-        if self.offset > 1_000_000
+        if !matches!(self.has.as_str(), "" | "link" | "emote")
+            || self.offset > 1_000_000
             || self.text.len() > 4096
             || self.after.zip(self.before).is_some_and(|(a, b)| a >= b)
         {
@@ -53,7 +55,14 @@ impl Query {
         Ok(())
     }
     fn matches(&self, r: &Row) -> bool {
-        (self.channel.is_empty() || r.channel == self.channel)
+        (match self.has.as_str() {
+            "link" => {
+                r.text.to_lowercase().contains("http://")
+                    || r.text.to_lowercase().contains("https://")
+            }
+            "emote" => r.text.contains("[emote:"),
+            _ => true,
+        }) && (self.channel.is_empty() || r.channel == self.channel)
             && (self.user.is_empty() || r.user.to_lowercase() == self.user)
             && r.text.to_lowercase().contains(&self.text)
             && self.after.is_none_or(|t| r.time >= t)
@@ -66,6 +75,8 @@ pub struct Row {
     id: String,
     user: String,
     pub text: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    parts: Vec<emotes::Part>,
     time: i64,
 }
 impl Row {
@@ -81,11 +92,13 @@ impl Row {
             id: l.id.clone(),
             user: l.sender.username.clone(),
             text: l.content.clone(),
+            parts: vec![],
             time,
         })
     }
 }
 enum Job {
+    Channel(String, String, oneshot::Sender<Result<ChannelStats>>),
     Write(Vec<Row>, Vec<(String, String)>),
     Config(Option<Settings>, oneshot::Sender<Result<Settings>>),
     Search(Query, oneshot::Sender<Result<Vec<Row>>>),
@@ -153,6 +166,15 @@ impl Archive {
                 };
                 match job {
                     Job::Quit => break,
+                    Job::Channel(name, action, reply) => {
+                        let _ = reply.send(if let Some(c) = &db {
+                            channel_stats(c, &name, &action)
+                        } else if action == "read" {
+                            Ok(ChannelStats::default())
+                        } else {
+                            Err(ERROR)
+                        });
+                    }
                     Job::Write(rows, deletions) => {
                         if let Some(c) = db.as_mut()
                             && write(c, &rows, &deletions, config).is_err()
@@ -261,12 +283,22 @@ fn open(path: &Path) -> Result<Connection> {
     std::fs::create_dir_all(path.parent().ok_or(ERROR)?).map_err(|_| ERROR)?;
     let c = Connection::open(path).map_err(|_| ERROR)?;
     c.execute_batch("PRAGMA secure_delete=ON;
+ CREATE TABLE IF NOT EXISTS archive_exclusions(channel TEXT PRIMARY KEY);
  CREATE TABLE IF NOT EXISTS settings(id INTEGER PRIMARY KEY CHECK(id=1),enabled INTEGER NOT NULL,days INTEGER NOT NULL);
  INSERT OR IGNORE INTO settings VALUES(1,0,30);
  CREATE TABLE IF NOT EXISTS messages(channel TEXT,id TEXT,user TEXT,author TEXT,body TEXT,folded TEXT,ts INTEGER,PRIMARY KEY(channel,id));
  CREATE INDEX IF NOT EXISTS timeline ON messages(ts DESC);
  CREATE INDEX IF NOT EXISTS by_channel ON messages(channel,ts DESC);
  CREATE INDEX IF NOT EXISTS by_user ON messages(author,ts DESC);").map_err(|_|ERROR)?;
+    // Index the existing folded column without storing a second message body.
+    if !c.table_exists(None, "message_fts").map_err(|_| ERROR)? {
+        c.execute_batch("BEGIN IMMEDIATE;
+ CREATE VIRTUAL TABLE message_fts USING fts5(folded, content='messages',content_rowid='rowid',tokenize='trigram case_sensitive 1');
+ CREATE TRIGGER msg_insert AFTER INSERT ON messages BEGIN INSERT INTO message_fts(rowid,folded) VALUES(new.rowid,new.folded); END;
+ CREATE TRIGGER msg_remove AFTER DELETE ON messages BEGIN INSERT INTO message_fts(message_fts,rowid,folded) VALUES('delete',old.rowid,old.folded); END;
+ INSERT INTO message_fts(message_fts) VALUES('rebuild');
+ COMMIT;").map_err(|_|ERROR)?;
+    }
     Ok(c)
 }
 fn read(c: &Connection) -> Result<Settings> {
@@ -295,7 +327,7 @@ fn write(
     let tr = c.transaction().map_err(|_| ERROR)?;
     if config.enabled {
         let mut insert = tr
-            .prepare_cached("INSERT OR IGNORE INTO messages VALUES(?,?,?,?,?,?,?)")
+            .prepare_cached("INSERT OR IGNORE INTO messages SELECT ?1,?2,?3,?4,?5,?6,?7 WHERE NOT EXISTS(SELECT 1 FROM archive_exclusions WHERE channel=?1)")
             .map_err(|_| ERROR)?;
         let min = cutoff(config.days);
         for r in rows.iter().filter(|r| r.time >= min) {
@@ -323,6 +355,14 @@ fn write(
 }
 fn search_db(c: &Connection, q: &Query, days: u32) -> Result<Vec<Row>> {
     let mut sql="SELECT channel,id,user,body,ts FROM messages WHERE ts>=?1 AND ts<?2 AND instr(folded,?3)>0".to_string();
+    if q.text.chars().count() >= 3 && !q.text.contains('\0') {
+        sql.push_str(r#" AND rowid IN (SELECT rowid FROM message_fts WHERE message_fts MATCH ('"' || replace(?3,'"','""') || '"'))"#);
+    }
+    match q.has.as_str() {
+        "link" => sql.push_str(" AND (instr(folded,'http://')>0 OR instr(folded,'https://')>0)"),
+        "emote" => sql.push_str(" AND instr(body,'[emote:')>0"),
+        _ => (),
+    }
     if !q.channel.is_empty() {
         sql.push_str(" AND channel=?4")
     }
@@ -351,6 +391,7 @@ fn search_db(c: &Connection, q: &Query, days: u32) -> Result<Vec<Row>> {
                 id: r.get(1)?,
                 user: r.get(2)?,
                 text: r.get(3)?,
+                parts: vec![],
                 time: r.get(4)?,
             })
         })
@@ -367,6 +408,35 @@ fn search_db(c: &Connection, q: &Query, days: u32) -> Result<Vec<Row>> {
     .collect::<rusqlite::Result<Vec<_>>>()
     .map_err(|_| ERROR)
 }
+#[derive(Default, Serialize)]
+pub struct ChannelStats {
+    count: i64,
+    bytes: i64,
+    excluded: bool,
+}
+fn channel_stats(c: &Connection, name: &str, action: &str) -> Result<ChannelStats> {
+    match action {
+        "exclude" => c.execute("INSERT OR IGNORE INTO archive_exclusions VALUES(?)", [name]),
+        "include" => c.execute("DELETE FROM archive_exclusions WHERE channel=?", [name]),
+        "clear" => c.execute("DELETE FROM messages WHERE channel=?", [name]),
+        "read" => Ok(0),
+        _ => return Err(ERROR),
+    }
+    .map_err(|_| ERROR)?;
+    c.query_row("SELECT (SELECT count(*) FROM messages WHERE channel=?1),(SELECT page_count FROM pragma_page_count)*(SELECT page_size FROM pragma_page_size),EXISTS(SELECT 1 FROM archive_exclusions WHERE channel=?1)",[name],|r|Ok(ChannelStats{count:r.get(0)?,bytes:r.get(1)?,excluded:r.get(2)?})).map_err(|_|ERROR)
+}
+#[tauri::command]
+pub async fn archive_channel(
+    state: tauri::State<'_, State>,
+    name: String,
+    action: String,
+) -> Result<ChannelStats> {
+    let (tx, rx) = oneshot::channel();
+    state
+        .archive
+        .queue(Job::Channel(slug(&name)?, action, tx))?;
+    rx.await.map_err(|_| ERROR)?
+}
 #[tauri::command]
 pub async fn archive_settings(
     state: tauri::State<'_, State>,
@@ -375,7 +445,17 @@ pub async fn archive_settings(
     state.archive.config(change).await
 }
 #[tauri::command]
-pub async fn search_messages(state: tauri::State<'_, State>, mut query: Query) -> Result<Vec<Row>> {
+pub async fn search_messages(state: tauri::State<'_, State>, query: Query) -> Result<Vec<Row>> {
+    let mut rows = search_rows(&state, query).await?;
+    let fallback = emotes::Catalog::global_only();
+    let rooms = state.rooms.lock().map_err(|_| ERROR)?;
+    for row in &mut rows {
+        let catalog = rooms.get(&row.channel).map_or(&fallback, |b| &b.catalog);
+        row.parts = catalog.parts(&row.text);
+    }
+    Ok(rows)
+}
+async fn search_rows(state: &State, mut query: Query) -> Result<Vec<Row>> {
     query.normalize()?;
     if query.archive {
         query.hidden = state.filters.lock().map_err(|_| ERROR)?.channels.clone();
@@ -478,9 +558,47 @@ mod tests {
         std::fs::remove_file(file).unwrap()
     }
     #[test]
+    fn fts_migration_and_deletion() {
+        let file = std::env::temp_dir().join(format!("chatty-{}.db", uuid::Uuid::new_v4()));
+        let mut db = Connection::open(&file).unwrap();
+        db.execute_batch("CREATE TABLE IF NOT EXISTS archive_exclusions(channel TEXT PRIMARY KEY);CREATE TABLE messages(channel TEXT,id TEXT,user TEXT,author TEXT,body TEXT,folded TEXT,ts INTEGER,PRIMARY KEY(channel,id))").unwrap();
+        let mut l = line(1, 0);
+        l.content = "HELLO https://example.com 🎉".into();
+        let config = Settings {
+            enabled: true,
+            days: 3,
+        };
+        write(&mut db, &[Row::from("one", &l).unwrap()], &[], config).unwrap();
+        drop(db);
+        let mut db = open(&file).unwrap();
+        assert_eq!(channel_stats(&db, "one", "read").unwrap().count, 1);
+        assert!(channel_stats(&db, "one", "exclude").unwrap().excluded);
+        write(
+            &mut db,
+            &[Row::from("one", &line(99, 0)).unwrap()],
+            &[],
+            config,
+        )
+        .unwrap();
+        assert_eq!(channel_stats(&db, "one", "include").unwrap().count, 1);
+        let mut q = Query {
+            text: "ell".into(),
+            has: "link".into(),
+            ..Default::default()
+        };
+        assert_eq!(search_db(&db, &q, 3).unwrap().len(), 1);
+        q.has = "emote".into();
+        assert!(search_db(&db, &q, 3).unwrap().is_empty());
+        q.has.clear();
+        write(&mut db, &[], &[("one".into(), l.id)], config).unwrap();
+        assert!(search_db(&db, &q, 3).unwrap().is_empty());
+        drop(db);
+        std::fs::remove_file(file).unwrap();
+    }
+    #[test]
     fn pagination_and_search_parity() {
         let mut db = Connection::open_in_memory().unwrap();
-        db.execute_batch("CREATE TABLE messages(channel TEXT,id TEXT,user TEXT,author TEXT,body TEXT,folded TEXT,ts INTEGER,PRIMARY KEY(channel,id))").unwrap();
+        db.execute_batch("CREATE TABLE archive_exclusions(channel TEXT PRIMARY KEY);CREATE TABLE messages(channel TEXT,id TEXT,user TEXT,author TEXT,body TEXT,folded TEXT,ts INTEGER,PRIMARY KEY(channel,id))").unwrap();
         let rows: Vec<_> = (0..80)
             .map(|i| Row::from("one", &line(i, 0)).unwrap())
             .collect();

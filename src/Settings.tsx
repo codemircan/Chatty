@@ -1,6 +1,8 @@
+import { localized } from "./options";
+import { MoreOptions, L, label } from "./options";
+import { Diagnostics } from "./Diagnostics";
 import { createSignal, For, Show } from "solid-js";
 import { Portal } from "solid-js/web";
-import i18n from "i18next";
 import { version } from "../package.json";
 import { openAccount, username } from "./account";
 import { display } from "./library";
@@ -8,6 +10,8 @@ import { setPanel } from "./commands";
 import { Updates } from "./updates";
 import {
   themes,
+  emoteSize,
+  resizeEmotes,
   theme,
   chooseTheme,
   compact,
@@ -27,6 +31,8 @@ import "./Settings.css";
 export const [settingsOpen, setOpen] = createSignal(false);
 export const openSettings = () => setOpen(true);
 const shortcuts = [
+  ["Channel sidebar", "Ctrl + B"],
+  ["Notification center", "Ctrl + I"],
   ["Open settings", "Ctrl + ,"],
   ["Find a tab", "Ctrl + K"],
   ["Search messages", "Ctrl + F"],
@@ -39,10 +45,18 @@ const shortcuts = [
   ["Split below", "Ctrl + Shift + \\"],
 ];
 const groups = [
-  { title: "General", keywords: "layouts workspace presets" },
+  {
+    title: "General",
+    keywords: "layouts workspace presets language dil Türkçe",
+  },
+  { title: "Windows", keywords: "tray top startup autostart hotkey" },
   { title: "Appearance", keywords: "theme system dark light" },
   { title: "Chat", items: [compact, large] },
-  { title: "Emotes & Badges", items: [emotes, motion, badges, styles] },
+  {
+    title: "Emotes & Badges",
+    keywords: "size picker",
+    items: [emotes, motion, badges, styles],
+  },
   {
     title: "Links & Media",
     items: [previews, xMedia],
@@ -62,6 +76,10 @@ const groups = [
   { title: "Moderation", keywords: "commands timeout ban" },
   { title: "Archive & Storage", keywords: "sqlite retention" },
   { title: "Keyboard Shortcuts", keywords: shortcuts.flat().join(" ") },
+  {
+    title: "Diagnostics",
+    keywords: "connection error reconnect history recovery network status",
+  },
   { title: "Advanced", keywords: "export import reset defaults backup" },
   { title: "About & Updates", keywords: "version github release" },
 ] as const;
@@ -112,10 +130,10 @@ function Backup() {
       <button
         onClick={() => {
           stage(snapshot(true));
-          say("Reset appearance to defaults?");
+          say(L("Reset appearance to defaults?", "Görünüm sıfırlansın mı?"));
         }}
       >
-        Reset appearance
+        {L("Reset appearance", "Görünümü sıfırla")}
       </button>
       <div role="status">{notice()}</div>
       <Show when={pending()}>
@@ -129,7 +147,7 @@ function Backup() {
                     data().options[k] &&
                     Object.hasOwnProperty.call(snapshot().options, k),
                 )
-                .map((k) => i18n.t(k))
+                .map((k) => localized(k))
                 .join(", ") || "None"}
             </p>
             <button
@@ -139,7 +157,7 @@ function Backup() {
                 say("Appearance saved.");
               }}
             >
-              Apply changes
+              {L("Apply changes", "Değişiklikleri uygula")}
             </button>
             <button
               onClick={() => {
@@ -160,7 +178,12 @@ export function Settings(p: { channel: string }) {
   const [query, search] = createSignal("");
   const [active, select] = createSignal("Appearance");
   const matches = (g: Group) =>
-    [g.title, g.keywords, ...(g.items ?? []).map((i) => i18n.t(i.key))]
+    [
+      g.title,
+      label(g.title),
+      g.keywords,
+      ...(g.items ?? []).map((i) => localized(i.key)),
+    ]
       .join(" ")
       .toLowerCase()
       .includes(query().trim().toLowerCase());
@@ -179,7 +202,7 @@ export function Settings(p: { channel: string }) {
   return (
     <>
       <button
-        aria-label={i18n.t("visuals")}
+        aria-label={localized("visuals")}
         title="Settings (Ctrl + ,)"
         onClick={openSettings}
       >
@@ -217,12 +240,12 @@ export function Settings(p: { channel: string }) {
             }}
           >
             <div class="settingsHead">
-              <strong>Settings</strong>
+              <strong>{label("Settings")}</strong>
               <input
                 autofocus
                 type="search"
-                placeholder="Search settings"
-                aria-label="Search settings"
+                placeholder={L("Search settings", "Ayarlarda ara")}
+                aria-label={L("Search settings", "Ayarlarda ara")}
                 onInput={(e) => {
                   search(e.currentTarget.value);
                   select(visible()[0]?.title ?? "");
@@ -230,7 +253,7 @@ export function Settings(p: { channel: string }) {
                 }}
               />
               <button
-                aria-label={i18n.t("dismiss")}
+                aria-label={localized("dismiss")}
                 onClick={() => dialog.close()}
               >
                 ×
@@ -243,19 +266,28 @@ export function Settings(p: { channel: string }) {
                     aria-current={active() === g.title}
                     onClick={() => jump(g.title)}
                   >
-                    {g.title}
+                    {label(g.title)}
                   </button>
                 )}
               </For>
             </div>
             <div class="settingsBody">
-              <For each={visible()} fallback={<p>No matching settings.</p>}>
+              <For
+                each={visible()}
+                fallback={
+                  <p>{L("No matching settings.", "Eşleşen ayar yok.")}</p>
+                }
+              >
                 {(g: Group) => (
                   <div class="settingGroup" data-group={g.title}>
-                    <h2>{g.title}</h2>
+                    <h2>{label(g.title)}</h2>
+                    <MoreOptions group={g.title} channel={p.channel} />
                     <Show when={g.title === "General"}>
                       <button onClick={() => leave(() => display("layouts"))}>
-                        Manage workspace layouts
+                        {L(
+                          "Manage workspace layouts",
+                          "Çalışma alanı düzenlerini yönet",
+                        )}
                       </button>
                     </Show>
                     <Show when={g.title === "Appearance"}>
@@ -267,16 +299,28 @@ export function Settings(p: { channel: string }) {
                               onClick={() => chooseTheme(mode)}
                             >
                               <span class={"sample " + mode} />
-                              {mode}
+                              {label(mode)}
                             </button>
                           )}
                         </For>
                       </div>
                     </Show>
+                    <Show when={g.title === "Emotes & Badges"}>
+                      <label>
+                        {L("Emote size", "İfade boyutu")} · {emoteSize()} px
+                        <input
+                          type="range"
+                          min="20"
+                          max="56"
+                          value={emoteSize()}
+                          onInput={(e) => resizeEmotes(+e.currentTarget.value)}
+                        />
+                      </label>
+                    </Show>
                     <For each={g.items}>
                       {(item) => (
                         <label>
-                          {i18n.t(item.key)}
+                          {localized(item.key)}
                           <input
                             type="checkbox"
                             checked={item.value()}
@@ -286,13 +330,18 @@ export function Settings(p: { channel: string }) {
                       )}
                     </For>
                     <Show when={g.title === "Links & Media"}>
-                      <p>{i18n.t("privacy")}</p>
+                      <p>{localized("privacy")}</p>
                     </Show>
                     <Show when={g.focus || g.title === "Moderation"}>
                       <Show
                         when={p.channel}
                         fallback={
-                          <p>Open a channel tab to manage these settings.</p>
+                          <p>
+                            {L(
+                              "Open a channel tab to manage these settings.",
+                              "Bu ayarları yönetmek için bir kanal açın.",
+                            )}
+                          </p>
                         }
                       >
                         <button
@@ -306,30 +355,39 @@ export function Settings(p: { channel: string }) {
                             )
                           }
                         >
-                          {g.focus ? "Edit settings" : "Commands & moderation"}{" "}
+                          {g.focus
+                            ? L("Edit settings", "Ayarları düzenle")
+                            : L(
+                                "Commands & moderation",
+                                "Komutlar ve moderasyon",
+                              )}{" "}
                           · #{p.channel}
                         </button>
                       </Show>
                     </Show>
                     <Show when={g.title === "Accounts"}>
                       <button onClick={() => leave(openAccount)}>
-                        Kick account · {username() || "Sign in"}
+                        {L("Kick account", "Kick hesabı")} ·{" "}
+                        {username() || L("Sign in", "Giriş yap")}
                       </button>
                     </Show>
                     <Show when={g.title === "Archive & Storage"}>
                       <button onClick={() => leave(() => display("archive"))}>
-                        Manage message archive
+                        {L("Manage message archive", "Mesaj arşivini yönet")}
                       </button>
                     </Show>
                     <Show when={g.title === "Keyboard Shortcuts"}>
                       <For each={shortcuts}>
                         {(s) => (
                           <div class="shortcut">
-                            {s[0]}
+                            {label(s[0])}
                             <kbd>{s[1]}</kbd>
                           </div>
                         )}
                       </For>
+                    </Show>
+                    <Show when={g.title === "Diagnostics"}>
+                      <Diagnostics />
                     </Show>
                     <Show when={g.title === "Advanced"}>
                       <Backup />

@@ -2,7 +2,9 @@ import { createMutable } from "solid-js/store";
 import type { Tab } from "./dock";
 
 const prefix = "chatty.draft.";
+const temporary=new URLSearchParams(location.search).has("chat");
 type Draft = {
+  history: string[];
   reply: string;
   text: string;
   busy: boolean;
@@ -26,7 +28,14 @@ export function draftFor(user: string, tab: Tab) {
     } catch {
       unsaved = true;
     }
-    draft = createMutable({ text, reply, busy: false, error: "", unsaved });
+    draft = createMutable({
+      history: [],
+      text,
+      reply,
+      busy: false,
+      error: "",
+      unsaved,
+    });
     drafts.set(id, draft);
   }
   return draft;
@@ -45,6 +54,7 @@ export function saveDraft(
   draft.reply = reply;
   draft.error = "";
   try {
+    if(temporary)return;
     if (text) localStorage.setItem(id, text);
     else localStorage.removeItem(id);
     if (reply) localStorage.setItem(id + "/reply", reply);

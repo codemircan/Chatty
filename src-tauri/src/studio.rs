@@ -1,4 +1,81 @@
 use super::*;
+use base64::Engine;
+use sha2::{Digest, Sha256};
+#[derive(Clone)]
+struct Images {
+    cache: Arc<media::Cache>,
+    dir: std::path::PathBuf,
+}
+fn image_key(url: &str) -> String {
+    format!("{:x}", Sha256::digest(url.as_bytes()))
+}
+async fn overlay_html() -> impl IntoResponse {
+    let html = include_str!("overlay.html").replace("\r\n", "\n");
+    let script = html
+        .split_once("<script>")
+        .unwrap()
+        .1
+        .split_once("</script>")
+        .unwrap()
+        .0;
+    let hash = base64::engine::general_purpose::STANDARD.encode(Sha256::digest(script));
+    (
+        [
+            ("cache-control", "no-store".to_owned()),
+            ("referrer-policy", "no-referrer".to_owned()),
+            (
+                "content-security-policy",
+                format!(
+                    "default-src 'none'; img-src 'self'; connect-src 'self' ws://127.0.0.1:*; script-src 'sha256-{hash}'; style-src 'unsafe-inline'; frame-ancestors 'none'"
+                ),
+            ),
+        ],
+        Html(html),
+    )
+}
+async fn overlay_image(
+    rooms: Weak<Rooms>,
+    name: String,
+    images: Images,
+    key: String,
+) -> std::result::Result<impl IntoResponse, axum::http::StatusCode> {
+    use axum::http::StatusCode;
+    let url = rooms
+        .upgrade()
+        .and_then(|all| {
+            let guard = all.lock().ok()?;
+            let room = guard.get(&name)?;
+            room.visible_rows()
+                .flat_map(|m| &m.parts)
+                .filter_map(|p| p.url.as_ref())
+                .find(|u| image_key(u) == key)
+                .cloned()
+        })
+        .ok_or(StatusCode::NOT_FOUND)?;
+    let bytes = images
+        .cache
+        .read(images.dir, url)
+        .await
+        .map_err(|_| StatusCode::NOT_FOUND)?;
+    let mime = if bytes.starts_with(b"GIF") {
+        "image/gif"
+    } else if bytes.starts_with(b"RIFF") {
+        "image/webp"
+    } else if bytes.starts_with(b"\xff\xd8") {
+        "image/jpeg"
+    } else {
+        "image/png"
+    };
+    Ok((
+        [
+            ("content-type", mime),
+            ("x-content-type-options", "nosniff"),
+            ("cache-control", "private, max-age=3600"),
+        ],
+        bytes,
+    ))
+}
+
 use axum::{
     Router,
     extract::{
@@ -15,6 +92,7 @@ type Result<T> = std::result::Result<T, &'static str>;
 #[derive(Default)]
 pub struct Tools {
     rules: Rules,
+    highlight: Option<regex::Regex>,
     running: Option<(String, watch::Sender<()>)>,
 }
 #[derive(Clone, Default)]
@@ -73,6 +151,10 @@ impl Tools {
         self.rules = rules;
     }
     pub fn apply(&self, line: &mut Line) {
+        line.regex_hit = self
+            .highlight
+            .as_ref()
+            .is_some_and(|re| re.is_match(&line.content));
         line.ignored = self.rules.ignores(&line.sender.username);
         line.filtered = line.ignored || self.rules.hidden(&line.content);
     }
@@ -140,14 +222,35 @@ impl Buffer {
             m.is_deleted = true
         }
     }
-    fn snapshot(&self) -> String {
-        let mut rows: Vec<_> = self
-            .messages
+    fn visible_rows(&self) -> impl Iterator<Item = &Line> {
+        self.messages
             .iter()
             .rev()
             .filter(|m| !m.filtered && !m.is_deleted)
             .take(25)
-            .map(|m| (&m.sender.username, &m.content))
+    }
+    fn snapshot(&self) -> String {
+        let mut rows: Vec<_> = self
+            .visible_rows()
+            .map(|m| {
+                let body = if m.parts.is_empty() {
+                    serde_json::json!(&m.content)
+                } else {
+                    serde_json::Value::Array(
+                        m.parts
+                            .iter()
+                            .map(|p| {
+                                serde_json::json!([
+                                    p.text,
+                                    p.url.as_deref().map(image_key),
+                                    p.overlay
+                                ])
+                            })
+                            .collect(),
+                    )
+                };
+                (&m.sender.username, body)
+            })
             .collect();
         rows.reverse();
         serde_json::to_string(&rows).unwrap()
@@ -162,6 +265,32 @@ pub fn tools(name: String, state: tauri::State<State>) -> Result<(String, Option
         t.running.as_ref().map(|s| s.0.clone()),
         t.rules.users(),
     ))
+}
+fn compile_highlight(pattern: &str) -> Result<Option<regex::Regex>> {
+    if pattern.trim().is_empty() {
+        return Ok(None);
+    }
+    if pattern.len() > 512 {
+        return Err("invalidPattern");
+    }
+    regex::RegexBuilder::new(pattern)
+        .case_insensitive(true)
+        .size_limit(256 * 1024)
+        .build()
+        .map(Some)
+        .map_err(|_| "invalidPattern")
+}
+#[tauri::command]
+pub fn regex_highlight(name: String, pattern: String, state: tauri::State<State>) -> Result<()> {
+    let re = compile_highlight(&pattern)?;
+    let mut rooms = state.rooms.lock().map_err(|_| "missing")?;
+    let b = rooms.get_mut(&name).ok_or("missing")?;
+    b.tools.highlight = re;
+    for line in &mut b.messages {
+        b.tools.apply(line)
+    }
+    b.refresh_all();
+    Ok(())
 }
 #[tauri::command]
 pub fn filter_words(
@@ -212,7 +341,7 @@ async fn stream(
         }
     }
 }
-async fn start(rooms: Arc<Rooms>, name: String) -> Result<String> {
+async fn start(rooms: Arc<Rooms>, name: String, images: Images) -> Result<String> {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
         .map_err(|_| "obsError")?;
@@ -231,12 +360,29 @@ async fn start(rooms: Arc<Rooms>, name: String) -> Result<String> {
     let weak = Arc::downgrade(&rooms);
     let rx = shutdown.clone();
     let origin = format!("http://{addr}");
-    let app=Router::new().route(&path,get(||async{
- ([("cache-control","no-store"),("referrer-policy","no-referrer"),("content-security-policy","default-src 'none'; connect-src 'self' ws://127.0.0.1:*; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-ancestors 'none'")],Html(include_str!("overlay.html")))
- })).route(&format!("{path}/ws"),get(move|headers:axum::http::HeaderMap,ws:WebSocketUpgrade|async move{
- if headers.get("origin").is_none_or(|h|h!=origin.as_str()){return axum::http::StatusCode::FORBIDDEN.into_response()}
- ws.on_upgrade(move|socket|stream(socket,weak,name,rx))
- }));
+    let assets = weak.clone();
+    let owner = name.clone();
+    let app = Router::new()
+        .route(&path, get(overlay_html))
+        .route(
+            &format!("{path}/image/{{key}}"),
+            get(
+                move |axum::extract::Path(key): axum::extract::Path<String>| {
+                    overlay_image(assets, owner, images, key)
+                },
+            ),
+        )
+        .route(
+            &format!("{path}/ws"),
+            get(
+                move |headers: axum::http::HeaderMap, ws: WebSocketUpgrade| async move {
+                    if headers.get("origin").is_none_or(|h| h != origin.as_str()) {
+                        return axum::http::StatusCode::FORBIDDEN.into_response();
+                    }
+                    ws.on_upgrade(move |socket| stream(socket, weak, name, rx))
+                },
+            ),
+        );
     tokio::spawn(async move {
         let _ = axum::serve(listener, app)
             .with_graceful_shutdown(async move {
@@ -248,12 +394,21 @@ async fn start(rooms: Arc<Rooms>, name: String) -> Result<String> {
 }
 #[tauri::command]
 pub async fn overlay(
+    app: tauri::AppHandle,
     name: String,
     enabled: bool,
     state: tauri::State<'_, State>,
 ) -> Result<Option<String>> {
     if enabled {
-        return start(state.rooms.clone(), name).await.map(Some);
+        let images = Images {
+            cache: app.state::<Arc<media::Cache>>().inner().clone(),
+            dir: app
+                .path()
+                .app_cache_dir()
+                .map_err(|_| "obsError")?
+                .join("emotes"),
+        };
+        return start(state.rooms.clone(), name, images).await.map(Some);
     }
     let mut rooms = state.rooms.lock().map_err(|_| "missing")?;
     rooms.get_mut(&name).ok_or("missing")?.tools.running = None;
@@ -267,6 +422,17 @@ mod tests {
     use tokio_tungstenite::{connect_async, tungstenite::client::IntoClientRequest};
     fn line(id: &str, text: &str) -> Line {
         serde_json::from_value(serde_json::json!({"id":id,"content":text,"sender":{"username":"Demo"},"created_at":""})).unwrap()
+    }
+    #[test]
+    fn regex_rules() {
+        assert!(compile_highlight("[").is_err());
+        assert!(
+            compile_highlight("hello [0-9]+")
+                .unwrap()
+                .unwrap()
+                .is_match("Hello 10")
+        );
+        assert!(compile_highlight("").unwrap().is_none());
     }
     #[test]
     fn persistent_channel_rules() {
@@ -301,6 +467,48 @@ mod tests {
         assert!(!tools.hidden("spam"));
     }
     #[tokio::test]
+    async fn overlay_emotes_use_only_local_keys() {
+        let mut b = Buffer::default();
+        let mut message = line("a", "hi [emote:282882]");
+        b.catalog.decorate(&mut message);
+        b.add(message);
+        let data = b.snapshot();
+        assert!(!data.contains("https://"));
+        let rows: serde_json::Value = serde_json::from_str(&data).unwrap();
+        assert_eq!(
+            rows[0][1][1][1],
+            image_key("https://files.kick.com/emotes/282882/fullsize")
+        );
+        let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        std::fs::create_dir(&dir).unwrap();
+        let key = rows[0][1][1][1].as_str().unwrap();
+        let file = dir.join(format!("{key}.img"));
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode("R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==")
+            .unwrap();
+        std::fs::write(&file, &bytes).unwrap();
+        let rooms = Arc::new(Mutex::new(HashMap::from([("demo".to_string(), b)])));
+        let url = start(
+            rooms.clone(),
+            "demo".into(),
+            Images {
+                cache: Arc::default(),
+                dir: dir.clone(),
+            },
+        )
+        .await
+        .unwrap();
+        let c = Client::builder().no_proxy().build().unwrap();
+        let path = format!("{url}/image/{key}");
+        let result = c.get(&path).send().await.unwrap();
+        assert_eq!(result.headers()["content-type"], "image/gif");
+        assert_eq!(result.bytes().await.unwrap().as_ref(), bytes);
+        rooms.lock().unwrap().get_mut("demo").unwrap().deleted("a");
+        assert_eq!(c.get(path).send().await.unwrap().status().as_u16(), 404);
+        std::fs::remove_file(file).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+    }
+    #[tokio::test]
     async fn overlay_roundtrip() {
         let mut b = Buffer::default();
         b.add(line("a", "hello 🎉"));
@@ -311,10 +519,42 @@ mod tests {
         assert_eq!(b.messages.len(), 3);
         assert!(b.messages[2].is_deleted);
         let rooms = Arc::new(Mutex::new(HashMap::from([("demo".to_string(), b)])));
-        let url = start(rooms.clone(), "demo".into()).await.unwrap();
+        let url = start(
+            rooms.clone(),
+            "demo".into(),
+            Images {
+                cache: Arc::default(),
+                dir: std::env::temp_dir(),
+            },
+        )
+        .await
+        .unwrap();
         assert!(url.starts_with("http://127.0.0.1:"));
         let c = Client::builder().no_proxy().build().unwrap();
-        let html = c.get(&url).send().await.unwrap().text().await.unwrap();
+        let response = c.get(&url).send().await.unwrap();
+        let policy = response.headers()["content-security-policy"]
+            .to_str()
+            .unwrap()
+            .to_owned();
+        let html = response.text().await.unwrap();
+        let script = html
+            .split_once("<script>")
+            .unwrap()
+            .1
+            .split_once("</script>")
+            .unwrap()
+            .0;
+        let hash = base64::engine::general_purpose::STANDARD.encode(Sha256::digest(script));
+        assert!(policy.contains(&format!("script-src 'sha256-{hash}'")));
+        assert_eq!(
+            c.get(format!("{url}/image/invalid"))
+                .send()
+                .await
+                .unwrap()
+                .status()
+                .as_u16(),
+            404
+        );
         assert!(html.contains("textContent"));
         let ws = format!("{}/ws", url.replace("http:", "ws:"));
         assert!(connect_async(&ws).await.is_err());

@@ -118,6 +118,8 @@
   "wordsLong": "Shorten your hidden phrases or ignored usernames.",
   "copied": "URL copied.",
   "visuals": "Settings",
+  "favoriteEmote":"Add emote to favorites",
+  "unfavoriteEmote":"Remove emote from favorites",
   "hint": "Enter a channel name or paste a Kick link.",
   "inspect": "View {user} history",
   "broadcaster": "Broadcaster",

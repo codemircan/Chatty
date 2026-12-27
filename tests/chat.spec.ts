@@ -6,6 +6,12 @@ test.beforeEach(async ({ page }) => {
       __TAURI_INTERNALS__: {
         transformCallback: () => 1,
         invoke: async (cmd: string, args: { input: string }) => {
+          if (cmd === "active_user") return sessionStorage.getItem("testUser");
+          if (cmd === "desktop_option") {
+            const a = args as any;
+            ((window as any).desktopCalls ??= []).push(a);
+            return a.value ?? false;
+          }
           if (cmd === "check_update") return null;
           if (cmd === "account")
             return { name: sessionStorage.getItem("testUser"), managed: false };
@@ -83,6 +89,8 @@ test.beforeEach(async ({ page }) => {
             (mock.actions ??= []).push(args);
             return;
           }
+          if (cmd === "chat_modes") return mock.modes ?? {};
+          if (cmd === "picker_items") return mock.items ?? [];
           if (cmd === "catalog") return [];
           if (cmd === "layout") {
             const data = (args as any).data;
@@ -459,6 +467,59 @@ test("send targets the selected panel", async ({ page: p }) => {
   expect(await p.evaluate(() => (window as any).sent)).toEqual([
     { name: "two", content: "second" },
   ]);
+});
+
+test("user history shares chat emotes and hides deleted content", async ({
+  page: p,
+}) => {
+  await p.evaluate(() => {
+    const w = window as any;
+    const original = w.__TAURI_INTERNALS__.invoke;
+    w.__TAURI_INTERNALS__.invoke = async (cmd: string, args: unknown) => {
+      if (cmd === "asset")
+        return Uint8Array.from(
+          atob("R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=="),
+          (s) => s.charCodeAt(0),
+        ).buffer;
+      const result = await original(cmd, args);
+      if (cmd === "recent") {
+        Object.assign(result[1][0], {
+          content: "hi [emote:282882] Wave",
+          parts: [
+            { text: "hi " },
+            {
+              text: "Emote 282882",
+              source: "Kick",
+              url: "https://files.kick.com/emotes/282882/fullsize",
+            },
+            { text: " " },
+            { text: "Wave", source: "7TV", url: "wave" },
+          ],
+        });
+      }
+      return result;
+    };
+  });
+  await enter(p, "one");
+  await btn(p, "View one history").click();
+  const row = p.locator(".past");
+  await expect(row).toContainText("hi");
+  await expect(row).not.toContainText("[emote:");
+  for (const alt of ["Emote 282882", "Wave"]) {
+    const selector = 'img.emote[alt="' + alt + '"]';
+    await expect(row.locator(selector)).toBeVisible();
+    expect(await row.locator(selector).getAttribute("src")).toBe(
+      await p.locator("article").locator(selector).getAttribute("src"),
+    );
+  }
+  await p.evaluate(() =>
+    (window as any).pushUpdate({
+      status: "live",
+      lines: [{ id: "row-0", is_deleted: true }],
+    }),
+  );
+  await expect(row).toContainText("Message deleted");
+  await expect(row.locator("img")).toHaveCount(0);
 });
 
 test("user history, viewer permissions, deleted events", async ({
@@ -1010,6 +1071,11 @@ test("autocomplete deduplicates, excludes hidden users and supports keyboard, mo
   await expect(options).toHaveText(["@Amber"]);
   await box.press("Tab");
   await expect(box).toHaveValue("Hi @Amber, ok");
+  await box.fill("Hi al");
+  await box.press("Tab");
+  await expect(box).toHaveValue("Hi @Alfred ");
+  await box.press("Tab");
+  await expect(box).toHaveValue("Hi @ALICE ");
   await box.fill("Hi alf");
   await box.press("Tab");
   await expect(box).toHaveValue("Hi @Alfred ");
@@ -1097,6 +1163,28 @@ test("channel highlights and alerts only for eligible live messages", async ({
   await expect(p.locator("article.keyword")).toHaveCount(2);
   expect(await p.evaluate(() => (window as any).flashes)).toBe(1);
   await expect(p.locator(".chatAlert")).toBeVisible();
+  await p.evaluate(() =>
+    (window as any).pushUpdate({
+      status: "live",
+      lines: ["Chris", "Dana"].map((username, i) => ({
+        id: "burst" + i,
+        content: "A+B",
+        created_at: new Date().toISOString(),
+        sender: { username },
+      })),
+    }),
+  );
+  await expect(p.locator(".chatAlert")).toContainText("Bob");
+  await expect(p.locator(".chatAlert")).toContainText("(+2)");
+  await btn(p, "Dismiss notification").click();
+  await expect(p.locator(".chatAlert")).toContainText("Chris");
+  await p.evaluate(() =>
+    (window as any).pushUpdate({
+      status: "live",
+      lines: [{ id: "burst0", is_deleted: true }],
+    }),
+  );
+  await expect(p.locator(".chatAlert")).toContainText("Dana");
   await p.reload();
   await expect(p.locator("article.keyword")).toHaveCount(1);
   await expect(p.locator(".chatAlert")).toHaveCount(0);
@@ -1421,4 +1509,463 @@ test("open popout follows theme and density changes without reload", async ({
     "rgb(16, 17, 19)",
   );
   await other.close();
+});
+
+test("diagnostics reports history gaps and connection counters", async ({
+  page: p,
+}) => {
+  await p.evaluate(() => {
+    const api = (window as any).__TAURI_INTERNALS__;
+    const original = api.invoke;
+    api.invoke = async (cmd: string, args: any) =>
+      cmd === "diagnostics"
+        ? [
+            {
+              name: "sample",
+              status: "live",
+              buffered: 100,
+              disconnects: 2,
+              recovered: 7,
+              recovery: "unverified",
+              last_error: "resume",
+            },
+          ]
+        : original(cmd, args);
+  });
+  await btn(p, "Settings").click();
+  await p.getByLabel("Search settings").fill("diagnostics");
+  await btn(p, "Show connections").click();
+  await expect(p.locator(".connectionInfo")).toContainText("7 recovered");
+  await expect(p.locator(".connectionInfo")).toContainText(
+    "Some messages may be missing",
+  );
+  await btn(p, "Hide connections").click();
+  await expect(p.locator(".connectionInfo")).toHaveCount(0);
+});
+test("search displays emotes for both recent and archived hits", async ({
+  page: p,
+}) => {
+  await p.evaluate(() => {
+    const api = (window as any).__TAURI_INTERNALS__;
+    const original = api.invoke;
+    api.invoke = async (cmd: string, args: any) => {
+      if (cmd === "asset")
+        return Uint8Array.from(
+          atob("R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=="),
+          (s) => s.charCodeAt(0),
+        ).buffer;
+      if (cmd === "search_messages")
+        return [
+          {
+            channel: "one",
+            id: "123",
+            user: "Bob",
+            text: "[emote:282882]",
+            time: 1737800000000,
+            parts: [{ text: "Wave", url: "image", source: "Kick" }],
+          },
+        ];
+      return original(cmd, args);
+    };
+  });
+  await enter(p, "one");
+  await p.keyboard.press("Control+f");
+  await p.getByLabel("Message contains").fill("emote");
+  await btn(p, "Search").click();
+  await expect(p.locator(".hits img.emote")).toBeVisible();
+  await p.getByLabel("Search in", { exact: true }).selectOption("archive");
+  await btn(p, "Search").click();
+  await expect(p.locator(".hits img.emote")).toBeVisible();
+  await expect(p.locator(".hits")).not.toContainText("[emote:");
+});
+test("OBS overlay uses local images and treats non-keys as text", async ({
+  page: p,
+}) => {
+  await p.route("**/test-overlay", (route) =>
+    route.fulfill({
+      path: "src-tauri/src/overlay.html",
+      contentType: "text/html",
+    }),
+  );
+  await p.route("**/test-overlay/image/*", (route) =>
+    route.fulfill({
+      contentType: "image/gif",
+      body: Buffer.from(
+        "R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==",
+        "base64",
+      ),
+    }),
+  );
+  await p.routeWebSocket("**/test-overlay/ws", (socket) =>
+    socket.send(
+      JSON.stringify([
+        [
+          "Demo",
+          [
+            ["Wave", "a".repeat(64)],
+            ["<script>", "https://example.org/"],
+          ],
+        ],
+      ]),
+    ),
+  );
+  await p.goto("/test-overlay");
+  await expect(p.locator("main img")).toHaveCount(1);
+  await expect(p.locator("main img")).toHaveAttribute("alt", "Wave");
+  await expect(p.locator("main")).toContainText("<script>");
+  await expect(p.locator("main script")).toHaveCount(0);
+});
+
+test("desktop CSP loads the app, permits blob emotes and blocks inline scripts", async ({
+  page: p,
+}) => {
+  const { readFile } = await import("node:fs/promises");
+  const policy = JSON.parse(await readFile("src-tauri/tauri.conf.json", "utf8"))
+    .app.security.csp;
+  await p.route("**/", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({
+      response,
+      headers: { ...response.headers(), "content-security-policy": policy },
+    });
+  });
+  await p.reload();
+  await enter(p, "one");
+  await btn(p, "Settings").click();
+  await btn(p, "Light").click();
+  await btn(p, "Close settings").click();
+  const result = await p.evaluate(async () => {
+    const script = document.createElement("script");
+    script.textContent = "window.inlineRan=true";
+    document.head.append(script);
+    const img = new Image();
+    img.src = URL.createObjectURL(
+      new Blob([
+        Uint8Array.from(
+          atob("R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=="),
+          (s) => s.charCodeAt(0),
+        ),
+      ]),
+    );
+    await img.decode();
+    URL.revokeObjectURL(img.src);
+    return { inline: !!(window as any).inlineRan, width: img.naturalWidth };
+  });
+  expect(result).toEqual({ inline: false, width: 1 });
+});
+
+test("picker categories, subscriber label, favorites, recent and colon completion", async ({
+  page: p,
+}) => {
+  await asViewer(p);
+  await p.evaluate(() => {
+    const w = window as any;
+    w.items = [
+      {
+        name: "Wave",
+        url: "wave",
+        code: "[emote:7:Wave]",
+        source: "Kick",
+        sub: true,
+        channel: true,
+      },
+      {
+        name: "Pepe",
+        url: "frog",
+        code: "Pepe",
+        source: "7TV",
+        channel: false,
+      },
+    ];
+    const invoke = w.__TAURI_INTERNALS__.invoke;
+    w.__TAURI_INTERNALS__.invoke = (cmd: string, args: any) =>
+      cmd === "asset"
+        ? Promise.resolve(
+            Uint8Array.from(
+              atob("R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=="),
+              (s) => s.charCodeAt(0),
+            ).buffer,
+          )
+        : invoke(cmd, args);
+  });
+  await enter(p, "one");
+  const box = p.getByLabel("Chat message");
+  await box.fill("hello");
+  await btn(p, "Choose emote").click();
+  await p.setViewportSize({ width: 400, height: 330 });
+  await expect(p.getByLabel("Search emotes")).toBeInViewport({ ratio: 1 });
+  await expect(btn(p, "Channel")).toBeInViewport({ ratio: 1 });
+  await btn(p, "Channel").click();
+  const wave = btn(p, "Wave · Kick");
+  await wave.hover();
+  await expect(p.locator(".emoteInfo")).toContainText("Subscribers only");
+  await wave.click({ button: "right" });
+  await btn(p, "Favorites").click();
+  await wave.click();
+  await expect(box).toHaveValue("hello [emote:7:Wave] ");
+  await btn(p, "Choose emote").click();
+  await btn(p, "Recent").click();
+  await expect(wave).toBeVisible();
+  await btn(p, "7TV").click();
+  await p.getByLabel("Search emotes").fill("pep");
+  await btn(p, "Pepe · 7TV").click();
+  await expect(box).toHaveValue("hello [emote:7:Wave] Pepe ");
+  await box.fill("hi :wa");
+  await expect(p.getByRole("option")).toContainText("Wave");
+  await box.press("Tab");
+  await expect(box).toHaveValue("hi [emote:7:Wave] ");
+  await box.fill("/tim");
+  await box.press("Tab");
+  await expect(box).toHaveValue("/timeout ");
+  expect(await p.evaluate(() => (window as any).sent)).toBeUndefined();
+});
+test("composer restrictions, link detection, send history and retry", async ({
+  page: p,
+}) => {
+  await asViewer(p);
+  await p.evaluate(() => {
+    (window as any).modes = {
+      slow: 3,
+      followers: true,
+      minutes: 15,
+      subscribers: true,
+      emotes: true,
+    };
+  });
+  await enter(p, "one");
+  const box = p.getByLabel("Chat message");
+  await expect(p.locator(".chatModes")).toContainText("Followers only");
+  await expect(p.locator(".chatModes")).toContainText("Emotes only");
+  await expect(p.locator(".chatModes")).toContainText("Subscribers only");
+  await box.fill("https://example.com");
+  await expect(p.locator(".chatModes")).toContainText("example.com");
+  await box.press("Enter");
+  await expect(p.locator(".chatModes")).toContainText("Sent");
+  await box.fill("draft");
+  await expect(btn(p, "Send")).toBeDisabled();
+  await box.press("ArrowUp");
+  await expect(box).toHaveValue("https://example.com");
+  await box.press("ArrowDown");
+  await expect(box).toHaveValue("draft");
+  await expect(btn(p, "Send")).toBeEnabled({ timeout: 6000 });
+  await box.fill("blocked");
+  await box.press("Enter");
+  await btn(p, "Retry send").click();
+  await expect(btn(p, "Retry send")).toBeEnabled();
+  expect(await p.evaluate(() => (window as any).sent)).toHaveLength(3);
+  await box.fill("first\nsecond\nthird");
+  expect(await box.evaluate((el) => el.clientHeight)).toBeGreaterThan(50);
+});
+test("timeout countdown releases send without submitting", async ({
+  page: p,
+}) => {
+  await asViewer(p);
+  await p.evaluate(() => {
+    (window as any).modes = { until: Date.now() + 3500 };
+  });
+  await enter(p, "one");
+  const box = p.getByLabel("Chat message");
+  await box.fill("wait");
+  await expect(p.locator(".chatModes")).toContainText("Timeout");
+  await box.press("Enter");
+  await expect(btn(p, "Send")).toBeDisabled();
+  await expect(btn(p, "Send")).toBeEnabled({ timeout: 6500 });
+  expect(await p.evaluate(() => (window as any).sent)).toBeUndefined();
+});
+test("user preferences persist and archive queries stay scoped", async ({
+  page: p,
+}) => {
+  await enter(p, "demo-room");
+  await btn(p, "View Alice history").click();
+  await p.getByText("Notes & appearance").click();
+  await p.getByLabel("Personal note").fill("note");
+  await p.getByLabel("Nickname color").fill("#d14433");
+  await p.getByLabel("Highlight this user").check();
+  await btn(p, "Save user preferences").click();
+  await expect(p.locator("article.keyword")).toHaveCount(1);
+  await expect(p.locator("article bdi")).toHaveCSS("--nick", "#d14433");
+  await p.getByText(/Archived messages ·/).click();
+  await p.getByLabel("From date").fill("2025-01-01");
+  await btn(p, "Search archive").click();
+  await expect(btn(p, "Older")).toBeVisible();
+  await btn(p, "Older").click();
+  await expect(p.locator(".commandBox .past")).toContainText("match 50");
+  expect(await p.evaluate(() => (window as any).query)).toMatchObject({
+    user: "Alice",
+    channel: "demo-room",
+    archive: true,
+    offset: 50,
+  });
+  await p.reload();
+  await btn(p, "View Alice history").click();
+  await p.getByText("Notes & appearance").click();
+  await expect(p.getByLabel("Personal note")).toHaveValue("note");
+});
+test("zero width emotes layer and resize", async ({ page: p }) => {
+  await enter(p, "one");
+  await p.evaluate(() => {
+    const w = window as any,
+      invoke = w.__TAURI_INTERNALS__.invoke;
+    w.__TAURI_INTERNALS__.invoke = (cmd: string, args: any) =>
+      cmd === "asset"
+        ? Promise.resolve(
+            Uint8Array.from(
+              atob("R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=="),
+              (s) => s.charCodeAt(0),
+            ).buffer,
+          )
+        : invoke(cmd, args);
+    w.pushUpdate({
+      status: "live",
+      lines: [
+        {
+          id: "combo",
+          sender: { username: "Joe" },
+          created_at: new Date().toISOString(),
+          content: "base hat",
+          parts: [
+            { text: "base", source: "7TV", url: "base" },
+            { text: " " },
+            { text: "hat", source: "7TV", url: "hat", overlay: true },
+          ],
+        },
+      ],
+    });
+  });
+  const images = p.locator(".layered img");
+  await expect(images).toHaveCount(2);
+  await btn(p, "Settings").click();
+  await p.getByRole("slider", { name: /Emote size/ }).fill("44");
+  await btn(p, "Close settings").click();
+  await expect(images.first()).toHaveCSS("height", "44px");
+  await images.last().hover();
+  await expect(p.locator(".emoteHover")).toContainText("hat");
+  await images.last().click({ button: "right" });
+  await p.getByRole("menuitem", { name: "Add emote to favorites" }).click();
+  expect(
+    await p.evaluate(() => localStorage.getItem("chatty.favoriteEmotes")),
+  ).toContain("hat|hat");
+  expect((await images.first().boundingBox())?.x).toEqual(
+    (await images.last().boundingBox())?.x,
+  );
+});
+
+test("workspace favorites, groups and review queue", async ({ page: p }) => {
+  await enter(p, "one");
+  await p.keyboard.press("Control+b");
+  await btn(p, "Favorite one").click();
+  await p.getByLabel("Channel group").fill("Gaming");
+  await p.getByLabel("Channel group").blur();
+  await expect(p.getByLabel("Filter groups")).toContainText("Gaming");
+  await p.reload();
+  await p.keyboard.press("Control+b");
+  await expect(btn(p, "Favorite one")).toHaveAttribute("aria-pressed", "true");
+  await p.evaluate(() =>
+    (window as any).pushUpdate({
+      status: "live",
+      lines: [1, 2, 3].map((i) => ({
+        id: "dup" + i,
+        content: "duplicate",
+        sender: { username: "alice" },
+        created_at: new Date().toISOString(),
+      })),
+    }),
+  );
+  await btn(p, "Review").click();
+  await expect(p.locator(".entry")).toContainText("Repeat");
+  await btn(p, "Clear list").click();
+  await expect(p.locator(".entry")).toHaveCount(0);
+});
+test("workspace Turkish preference survives reload", async ({ page: p }) => {
+  await enter(p, "one");
+  await btn(p, "Settings").click();
+  await p.getByLabel("Language").selectOption("tr");
+  await expect(p.locator("html")).toHaveAttribute("lang", "tr");
+  await expect(p.locator(".settingsMenu")).toContainText("Görünüm");
+  await p.reload();
+  await expect(p.locator("html")).toHaveAttribute("lang", "tr");
+  await p.keyboard.press("Control+b");
+  await expect(p.locator(".hubHead")).toContainText("Kanallar");
+});
+test("workspace advanced query and saved search", async ({ page: p }) => {
+  await enter(p, "one");
+  await p.keyboard.press("Control+f");
+  await p
+    .getByLabel("Message contains")
+    .fill("from:Alice channel:two has:link match");
+  await btn(p, "Search").click();
+  await expect(p.locator(".hits>div")).toHaveCount(50);
+  expect(await p.evaluate(() => (window as any).query)).toMatchObject({
+    channel: "two",
+    user: "Alice",
+    text: "match",
+    has: "link",
+  });
+  await p.getByText("Saved searches", { exact: false }).click();
+  await btn(p, "Save last search").click();
+  await expect(p.locator("details.searchTools")).toContainText("@Alice");
+  await p
+    .getByRole("button", { name: /Bookmark/ })
+    .first()
+    .click();
+  await expect(p.locator("details.searchTools")).toContainText("one");
+  const downloading = p.waitForEvent("download");
+  await btn(p, "JSON").click();
+  const file = await downloading;
+  expect(file.suggestedFilename()).toMatch(/\.json$/);
+  const rows = JSON.parse(
+    await (
+      await import("node:fs/promises")
+    ).readFile((await file.path())!, "utf8"),
+  );
+  expect(rows).toHaveLength(50);
+  expect(rows[0].text).toBe("match 0");
+});
+
+test("workspace Windows settings and detached composer", async ({
+  page: p,
+}) => {
+  await asViewer(p);
+  await enter(p, "one");
+  await btn(p, "Settings").click();
+  await p.getByLabel("Always on top").check();
+  await expect
+    .poll(() => p.evaluate(() => (window as any).desktopCalls))
+    .toContainEqual({ key: "top", value: true });
+  await p.goto("/?chat=one");
+  await expect(p.locator("textarea")).toBeVisible();
+  await p.locator("textarea").fill("private draft");
+  await expect(p.locator("textarea")).toHaveValue("private draft");
+  expect(await p.evaluate(() => (window as any).sent)).toBeUndefined();
+});
+test("workspace quiet mode keeps inbox and suppresses alerts", async ({
+  page: p,
+}) => {
+  await asViewer(p);
+  await enter(p, "one");
+  await btn(p, "Settings").click();
+  await p.getByLabel("Do not disturb").check();
+  await p.keyboard.press("Escape");
+  await btn(p, "Channel tools").click();
+  await p.getByLabel("Show live alerts", { exact: false }).check();
+  await btn(p, "Apply filter").click();
+  await btn(p, "Close tools").click();
+  await p.evaluate(() =>
+    (window as any).pushUpdate({
+      status: "live",
+      lines: [
+        {
+          id: "quiet",
+          content: "hello @Viewer",
+          sender: { username: "Bob" },
+          created_at: new Date().toISOString(),
+        },
+      ],
+    }),
+  );
+  await p.keyboard.press("Control+i");
+  await expect(p.locator(".entry")).toContainText("hello @Viewer");
+  await expect(p.locator(".chatAlert")).toHaveCount(0);
+  await p.locator(".entry").click();
+  await expect(p.locator("article.personal")).toBeVisible();
 });

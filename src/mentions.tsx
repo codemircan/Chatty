@@ -1,5 +1,5 @@
+import { localized } from "./options";
 import { createSignal, createUniqueId, For, Show } from "solid-js";
-import i18n from "i18next";
 import type { VisualLine } from "./visuals";
 
 type Match = { start: number; end: number; options: string[] };
@@ -54,14 +54,19 @@ export function createMentions(
   const id = createUniqueId();
   const [match, setMatch] = createSignal<Match>();
   const [index, select] = createSignal(0);
+  let cycle:
+    | { match: Match; index: number; value: string; caret: number }
+    | undefined;
   function dismiss() {
+    cycle = undefined;
     setMatch(undefined);
   }
   function refresh() {
+    cycle = undefined;
     select(0);
     setMatch(suggestions(input(), lines, channel, false));
   }
-  function accept(m: Match, name: string) {
+  function accept(m: Match, name: string, tab = false) {
     const box = input();
     const after = box.value.slice(m.end);
     const space = !after || !/^[\s.,!?;:)\]}]/.test(after);
@@ -71,6 +76,13 @@ export function createMentions(
     write(box.value);
     dismiss();
     box.focus();
+    if (tab && m.options.length > 1)
+      cycle = {
+        match: { ...m, end: m.start + name.length + 1 },
+        index: m.options.indexOf(name),
+        value: box.value,
+        caret: box.selectionStart,
+      };
   }
   function key(e: KeyboardEvent) {
     if (
@@ -82,13 +94,27 @@ export function createMentions(
       e.shiftKey
     )
       return false;
+    const el = input();
+    if (
+      e.key === "Tab" &&
+      cycle &&
+      cycle.value === el.value &&
+      cycle.caret === el.selectionStart &&
+      el.selectionStart === el.selectionEnd
+    ) {
+      const opts = cycle.match.options;
+      e.preventDefault();
+      accept(cycle.match, opts[(cycle.index + 1) % opts.length], true);
+      return true;
+    }
+    cycle = undefined;
     const m = match();
     if (!m) {
       if (e.key !== "Tab") return false;
       const candidate = suggestions(input(), lines, channel, true);
       if (!candidate) return false;
       e.preventDefault();
-      accept(candidate, candidate.options[0]);
+      accept(candidate, candidate.options[0], true);
       return true;
     }
     if (!["Escape", "ArrowDown", "ArrowUp", "Enter", "Tab"].includes(e.key))
@@ -97,7 +123,7 @@ export function createMentions(
     e.stopPropagation();
     if (e.key === "Escape") dismiss();
     else if (e.key === "Enter" || e.key === "Tab")
-      accept(m, m.options[index()]);
+      accept(m, m.options[index()], e.key === "Tab");
     else {
       const next =
         (index() + (e.key === "ArrowDown" ? 1 : -1) + m.options.length) %
@@ -116,7 +142,7 @@ export function createMentions(
           <ul
             id={id}
             role="listbox"
-            aria-label={i18n.t("mentionSuggestions")}
+            aria-label={localized("mentionSuggestions")}
             class="mentionList"
           >
             <For each={m.options}>

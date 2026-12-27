@@ -1,6 +1,6 @@
 [package]
 name = "chatty"
-version = "0.1.5"
+version = "0.3.0"
 description = "Kick chat client"
 authors = ["Chatty contributors"]
 edition = "2024"
@@ -29,7 +29,12 @@ regex = "1"
 uuid= {version="1",features= ["v4"] }
 tokio-tungstenite= {version="0.29",features= ["native-tls"] }
 futures-util="0.3"
-tauri = { version = "2", features = [] }
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-notification="2"
+tauri-plugin-single-instance="2"
+tauri-plugin-global-shortcut="2"
+tauri-plugin-window-state="2"
+tauri-plugin-autostart="2"
 tokio = { version="1", features= ["time", "sync", "macros", "fs", "io-util", "net"] }
 reqwest = { version="0.12", default-features=false, features= ["native-tls", "json"] }
 

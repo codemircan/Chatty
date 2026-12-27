@@ -1,6 +1,6 @@
+import { localized } from "./options";
 import { invoke } from "@tauri-apps/api/core";
 import { createSignal, onCleanup, onMount, Show } from "solid-js";
-import i18n from "i18next";
 
 export function Updates(props: { manualOnly?: boolean }) {
   const [state, setState] = createSignal("updatesCheck");
@@ -53,7 +53,7 @@ export function Updates(props: { manualOnly?: boolean }) {
         disabled={state() === "updatesChecking"}
         onClick={() => (version() ? setConfirm(true) : void check(true))}
       >
-        {i18n.t(state())} {version()}
+        {localized(state())} {version()}
       </button>
       <Show when={confirm()}>
         <div class="shade">
@@ -61,26 +61,26 @@ export function Updates(props: { manualOnly?: boolean }) {
             class="modal updateDialog"
             role="dialog"
             aria-modal="true"
-            aria-label={i18n.t("updatesAvailable")}
+            aria-label={localized("updatesAvailable")}
             onKeyDown={(e) => {
               if (e.key === "Escape") setConfirm(false);
             }}
           >
             <h2>
-              {i18n.t("updatesAvailable")} {version()}
+              {localized("updatesAvailable")} {version()}
             </h2>
-            <p>{i18n.t("updatesWarning")}</p>
+            <p>{localized("updatesWarning")}</p>
             <Show when={failed()}>
-              <p role="alert">{i18n.t("updatesOpenFailed")}</p>
+              <p role="alert">{localized("updatesOpenFailed")}</p>
             </Show>
             <button
               ref={(el) => queueMicrotask(() => el.focus())}
               onClick={() => setConfirm(false)}
             >
-              {i18n.t("updatesLater")}
+              {localized("updatesLater")}
             </button>
             <button class="available" onClick={() => void openRelease()}>
-              {i18n.t("updatesOpen")}
+              {localized("updatesOpen")}
             </button>
           </div>
         </div>

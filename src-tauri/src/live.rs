@@ -56,6 +56,7 @@ fn publication(frame: &Value, topic: &str) -> Option<Line> {
             is_deleted: true,
             filtered: false,
             ignored: false,
+            regex_hit: false,
             content: String::new(),
             created_at: String::new(),
             parts: vec![],
@@ -75,10 +76,45 @@ fn publication(frame: &Value, topic: &str) -> Option<Line> {
         None => serde_json::from_value(data.clone()).ok(),
     }
 }
+fn long_gap(last: std::time::SystemTime, now: std::time::SystemTime) -> bool {
+    now.duration_since(last)
+        .is_ok_and(|d| d >= Duration::from_secs(12))
+}
+// Windows can pause monotonic timers during sleep. Check wall time independently of socket traffic.
+pub async fn wake() {
+    let mut last = std::time::SystemTime::now();
+    loop {
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        let now = std::time::SystemTime::now();
+        if long_gap(last, now) {
+            return;
+        }
+        last = now;
+    }
+}
+async fn recover(client: &Client, channel: u64) -> Update {
+    // Subscribe first. The socket buffers messages while we read one bounded history page.
+    let page = timeout(
+        Duration::from_secs(5),
+        get::<History>(client, format!("{channel}/messages")),
+    )
+    .await;
+    match page {
+        Ok(Ok(page)) => Update {
+            status: "recovered",
+            lines: page.data.messages,
+        },
+        _ => Update {
+            status: "historyFailed",
+            lines: vec![],
+        },
+    }
+}
 pub async fn session(
     client: &Client,
     channel: u64,
     room: u64,
+    reconnect: bool,
     mut emit: impl FnMut(Update) -> bool,
 ) -> Result<()> {
     let id = uuid::Uuid::new_v4().to_string();
@@ -131,6 +167,7 @@ pub async fn session(
         ws.send(Message::text(json!({"id":2,"subscribe":{"channel":topic,"flag":1}}).to_string())).await.map_err(|_|"network")?;
         }else if f["id"]==2 && f["subscribe"].is_object(){
         subscribed=true; deadline=Instant::now()+Duration::from_secs(60);
+        if reconnect && !emit(recover(client,channel).await){return Ok(())}
         if !emit(Update{status:"live",lines:vec![]}){return Ok(())}
         }else if subscribed && let Some(line)=publication(&f,&topic){
         if pending.is_empty(){flush=Instant::now()+Duration::from_millis(50)}
@@ -147,6 +184,13 @@ pub async fn session(
 mod tests {
     use super::*;
     #[test]
+    fn sleep_gap_detection() {
+        let t = std::time::SystemTime::now();
+        assert!(!long_gap(t, t + Duration::from_secs(3)));
+        assert!(!long_gap(t, t - Duration::from_secs(30)));
+        assert!(long_gap(t, t + Duration::from_secs(30)));
+    }
+    #[test]
     fn restrict_host() {
         assert!(endpoint(
             "wss://realtime.us-west-2.platform.kick.com/connection/websocket"
@@ -154,6 +198,46 @@ mod tests {
         assert!(!endpoint(
             "wss://platform.kick.com.example.org/connection/websocket"
         ));
+    }
+    #[tokio::test]
+    #[ignore]
+    async fn kick_reconnect() {
+        let client = kick_client();
+        let name = std::env::var("CHATTY_TEST_CHANNEL").unwrap_or("levo".into());
+        let (channel, mut page) = fetch(&client, &name).await.unwrap();
+        assert!(page.len() > 2);
+        let missing = page.pop().unwrap();
+        let mut b = Buffer::default();
+        for line in page {
+            b.add(line)
+        }
+        let mut acknowledged = false;
+        timeout(
+            Duration::from_secs(30),
+            session(
+                &client,
+                channel.id,
+                channel.chatroom.id,
+                true,
+                |u| match u.status {
+                    "recovered" => {
+                        b.recover(u.lines);
+                        true
+                    }
+                    "live" => {
+                        acknowledged = true;
+                        false
+                    }
+                    _ => false,
+                },
+            ),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert!(acknowledged);
+        assert_eq!(b.messages.iter().filter(|m| m.id == missing.id).count(), 1);
+        assert_eq!(b.health.recovery, "overlap");
     }
     #[tokio::test]
     #[ignore]
@@ -168,7 +252,7 @@ mod tests {
         let mut received = 0;
         timeout(
             Duration::from_secs(45),
-            session(&client, c.id, c.chatroom.id, |update| {
+            session(&client, c.id, c.chatroom.id, false, |update| {
                 if update.lines.is_empty() {
                     ack = true;
                     println!("subscription confirmed");

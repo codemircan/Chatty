@@ -1,3 +1,4 @@
+import { localized } from "./options";
 import {
   createSignal,
   createMemo,
@@ -10,7 +11,7 @@ import { invoke } from "@tauri-apps/api/core";
 import i18n from "i18next";
 import { imageUrl, type VisualLine } from "./visuals";
 
-const t = (key: string) => String(i18n.t(key));
+const t = (key: string) => String(localized(key));
 type Profile = {
   avatar?: string;
   joined?: string;

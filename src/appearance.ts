@@ -47,7 +47,21 @@ const items = [
   previews,
   xMedia,
 ];
+function readSize() {
+  const n = Number(localStorage.getItem("emoteSize"));
+  return n >= 20 && n <= 56 ? n : 30;
+}
+export const [emoteSize, size] = createSignal(readSize());
+export function resizeEmotes(n: number) {
+  localStorage.setItem("emoteSize", String(n));
+  size(n);
+  sync();
+}
 function sync() {
+  document.documentElement.style.setProperty(
+    "--emote-size",
+    emoteSize() + "px",
+  );
   const root = document.documentElement;
   root.dataset.theme =
     theme() === "Light" || (theme() === "System" && system.matches)
@@ -63,9 +77,16 @@ export function chooseTheme(next: Theme) {
 }
 system.addEventListener("change", sync);
 window.addEventListener("storage", (e) => {
-  if (e.key && e.key !== "theme" && !items.some((i) => i.key === e.key)) return;
+  if (
+    e.key &&
+    e.key !== "emoteSize" &&
+    e.key !== "theme" &&
+    !items.some((i) => i.key === e.key)
+  )
+    return;
   batch(() => {
     setThemeValue(storedTheme());
+    size(readSize());
     items.forEach((i) => i.refresh());
     sync();
   });
@@ -75,6 +96,7 @@ sync();
 export function snapshot(defaults = false) {
   return {
     format: "chatty-appearance-v1",
+    emoteSize: defaults ? 30 : emoteSize(),
     theme: defaults ? "Dark" : theme(),
     options: Object.fromEntries(
       items.map((i) => [i.key, defaults ? i.initial : i.value()]),
@@ -89,11 +111,19 @@ export function parseSettings(text: string): ReturnType<typeof snapshot> {
     items.some((i) => typeof data.options?.[i.key] !== "boolean")
   )
     throw Error("Invalid settings");
+  if (data.emoteSize === undefined) data.emoteSize = 30;
+  if (
+    !Number.isInteger(data.emoteSize) ||
+    data.emoteSize < 20 ||
+    data.emoteSize > 56
+  )
+    throw Error("Invalid size");
   return data;
 }
 export function applySettings(data: ReturnType<typeof snapshot>) {
   batch(() => {
     chooseTheme(data.theme as Theme);
+    resizeEmotes(data.emoteSize);
     items.forEach((i) => i.save(data.options[i.key]));
   });
 }

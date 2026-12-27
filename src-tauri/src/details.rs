@@ -62,6 +62,38 @@ pub async fn stream_info(
     let data: Value = get(&state.client, slug(&name)?).await?;
     stream(&data)
 }
+fn modes(room: &Value, viewer: &Value) -> Value {
+    let ban = &viewer["banned"];
+    let end = ban["expires_at"]
+        .as_str()
+        .or_else(|| ban["ends_at"].as_str())
+        .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+        .map(|d| d.timestamp_millis());
+    json!({"followers":room["followers_mode"]==true,"minutes":count(&room["following_min_duration"]),
+ "subscribers":room["subscribers_mode"]==true,"emotes":room["emotes_mode"]==true,
+ "slow":if room["slow_mode"]==true {count(&room["message_interval"])}else{None},
+ "exempt":viewer["is_channel_owner"]==true||viewer["is_moderator"]==true,
+ "until":end,"banned":ban==true || ban["permanent"]==true})
+}
+#[tauri::command]
+pub async fn chat_modes(
+    name: String,
+    user: String,
+    state: tauri::State<'_, State>,
+) -> Result<Value, &'static str> {
+    let name = slug(&name)?;
+    let user = slug(&user)?;
+    let (channel, viewer) = tokio::join!(
+        get::<Value>(&state.client, name.clone()),
+        get::<Value>(&state.client, format!("{name}/users/{user}"))
+    );
+    let channel = channel?;
+    let room = &channel["chatroom"];
+    if !room.is_object() {
+        return Err("format");
+    }
+    Ok(modes(room, &viewer.unwrap_or_default()))
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -88,6 +120,17 @@ mod tests {
         if let Some(url) = public["avatar"].as_str() {
             assert!(media::allowed(url));
         }
+    }
+    #[test]
+    fn restrictions() {
+        let m = modes(
+            &json!({"followers_mode":true,"following_min_duration":60,"slow_mode":true,"message_interval":10}),
+            &json!({"banned":{"expires_at":"2027-01-01T00:00:00Z"}}),
+        );
+        assert_eq!(m["slow"], 10);
+        assert_eq!(m["minutes"], 60);
+        assert!(m["until"].is_number());
+        assert!(modes(&Value::Null, &Value::Null)["until"].is_null());
     }
     #[test]
     fn stream_states() {

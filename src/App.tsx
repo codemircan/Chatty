@@ -1,3 +1,18 @@
+import { localized } from "./options";
+import {
+  Hub,
+  displayHub,
+  hub,
+  observe,
+  visited,
+  unreadEvents,
+  focusRow,
+  revealMessage,
+} from "./hub";
+import { options, L, initDesktop, signal, quiet } from "./options";
+import "./workspace.css";
+import { catalogTask } from "./picker";
+import "./composer.css";
 import { Settings, openSettings, settingsOpen } from "./Settings";
 import { PreviewHold } from "./links";
 import { flash, highlight, personal, preferences } from "./highlights";
@@ -8,10 +23,16 @@ import { Updates } from "./updates";
 import { ArchiveIndicator, Library, surface, display } from "./library";
 import { preset, type Layout } from "./dock";
 import { Drawer, setPanel, panel, activeOverlay, forgetTools } from "./studio";
-import { Account, Composer, username, accountOpen } from "./account";
+import {
+  Account,
+  Composer,
+  setUsername,
+  username,
+  accountOpen,
+} from "./account";
 import { VisualMessage, type VisualLine } from "./visuals";
 import { createMutable } from "solid-js/store";
-import { createMemo, onCleanup, batch, Index } from "solid-js";
+import { untrack, createMemo, onCleanup, batch, Index } from "solid-js";
 import {
   type Tab,
   type Group,
@@ -39,17 +60,24 @@ const resources = Object.fromEntries(
     { translation },
   ]),
 );
-await i18n.use(ICU).init({ resources, lng: "en", fallbackLng: "en" });
-const t = (key: string) => String(i18n.t(key));
+await i18n
+  .use(ICU)
+  .init({ resources, lng: options.language, fallbackLng: "en" });
+const t = (key: string) => String(localized(key));
 document.title = t("brand");
 type Line = VisualLine;
-const time = new Intl.DateTimeFormat(i18n.language, {
-  hour: "2-digit",
-  minute: "2-digit",
-});
+const time = createMemo(
+  () =>
+    new Intl.DateTimeFormat(options.language, {
+      hour12: options.clock === "Auto" ? undefined : options.clock === "12h",
+      second: options.seconds ? "2-digit" : undefined,
+      hour: "2-digit",
+      minute: "2-digit",
+    }),
+);
 function timestamp(value: string) {
   const ms = Date.parse(value);
-  return Number.isFinite(ms) ? time.format(ms) : "—";
+  return Number.isFinite(ms) ? time().format(ms) : "—";
 }
 function History(props: {
   name: string;
@@ -99,6 +127,19 @@ function History(props: {
     getScrollElement: () => el,
     estimateSize: () => 36,
     overscan: 6,
+  });
+  const [found, mark] = createSignal("");
+  createEffect(() => {
+    const target = focusRow();
+    if (!target || target.name !== props.name || !el?.closest(".focused"))
+      return;
+    const i = untrack(rows).findIndex((l) => l.id === target.id);
+    if (i < 0) return;
+    mark(target.id);
+    pause(true);
+    requestAnimationFrame(() => list.scrollToIndex(i, { align: "center" }));
+    const handle = window.setTimeout(() => mark(""), 3000);
+    onCleanup(() => clearTimeout(handle));
   });
   let frame = 0,
     lastTop = 0,
@@ -171,6 +212,8 @@ function History(props: {
                   return (
                     <Show when={line()}>
                       <article
+                        data-found={found() === line().id}
+                        data-even={item.index % 2 === 0}
                         tabindex="0"
                         onContextMenu={(e) => actions.open(e, line())}
                         onKeyDown={(e) => {
@@ -194,6 +237,7 @@ function History(props: {
                       >
                         <time>{timestamp(line().created_at)}</time>
                         <VisualMessage
+                          channel={props.name}
                           line={line()}
                           inspect={() =>
                             setPanel({ name: props.name, line: line() })
@@ -238,6 +282,26 @@ function applyBatch(
     : result;
 }
 function Detached(p: { name: string }) {
+  const tab: Tab = {
+    name: p.name,
+    draftId: crypto.randomUUID(),
+    label: "",
+    pinned: false,
+  };
+  onMount(() => {
+    let generation = 0;
+    async function sync() {
+      const id = ++generation;
+      const who = await invoke<string | null>("active_user").catch(() => null);
+      if (id === generation) setUsername(typeof who === "string" ? who : "");
+    }
+    const changed = (e: StorageEvent) => {
+      if (e.key === "chatty.accountChanged") void sync();
+    };
+    window.addEventListener("storage", changed);
+    void sync();
+    onCleanup(() => window.removeEventListener("storage", changed));
+  });
   const [rows, setRows] = createSignal<Line[]>([]),
     [status, setStatus] = createSignal("connecting");
   const updates = new Channel<{ status: string; lines: Line[] }>();
@@ -257,7 +321,8 @@ function Detached(p: { name: string }) {
   return (
     <main class="detached">
       <Titlebar channel={p.name} status={status()} />
-      <History name={p.name} lines={rows()} />
+      <History name={p.name} lines={rows()} tab={tab} />
+      <Composer tab={tab} lines={rows()} />
       <Drawer
         lines={() => rows()}
         patch={(_, fn) => setRows((old) => old.map(fn))}
@@ -268,6 +333,7 @@ function Detached(p: { name: string }) {
 export default function App() {
   const detached = new URLSearchParams(location.search).get("chat");
   if (detached) return <Detached name={detached} />;
+  onMount(initDesktop);
   const [tabs, setTabs] = createSignal<Record<string, Line[]>>({});
 
   const [busy, loading] = createSignal(false);
@@ -289,13 +355,17 @@ export default function App() {
       }
       if (status !== currentStatus(name)) change(status);
       if (lines.length) {
-        const rows = applyBatch(tabs()[name], lines, (visible) => {
-          if (visible.length) notify(name, visible);
+        batch(() => {
+          const rows = applyBatch(tabs()[name], lines, (visible) => {
+            if (visible.length) notify(name, visible);
+          });
+          setTabs((prev) => ({ ...prev, [name]: rows }));
         });
-        setTabs((prev) => ({ ...prev, [name]: rows }));
       }
     };
-    void invoke<Line[]>("catalog", { name })
+    const job = invoke<Line[]>("catalog", { name });
+    catalogTask(name, job);
+    void job
       .then((rows) => {
         if (streams.get(name) !== updates || !rows.length) return;
         const byId = new Map(rows.map((r) => [r.id, r]));
@@ -311,12 +381,19 @@ export default function App() {
       .catch(() => {
         /* Keep native Kick emotes if a provider is unavailable. */
       });
-    void invoke("watch", { name, updates }).catch(() => {
-      if (streams.get(name) === updates) {
-        streams.delete(name);
-        change("network");
-      }
-    });
+    const pattern = localStorage.getItem("pattern/" + name);
+    void invoke("watch", { name, updates })
+      .then(() =>
+        pattern
+          ? invoke("regex_highlight", { name, pattern }).catch(() => {})
+          : undefined,
+      )
+      .catch(() => {
+        if (streams.get(name) === updates) {
+          streams.delete(name);
+          change("network");
+        }
+      });
   }
   function currentStatus(name: string) {
     return status()[name] ?? "connecting";
@@ -345,31 +422,48 @@ export default function App() {
   function key(g: Group, name: string) {
     return g.id + "/" + name;
   }
-  const [alert, setAlert] = createSignal<{
-    name: string;
-    id: string;
-    user: string;
-  }>();
-  let timer: number | undefined;
-  onCleanup(() => clearTimeout(timer));
+  type Alert = { name: string; id: string; user: string };
+  const [alerts, setAlerts] = createSignal<Alert[]>([]);
+  const alert = createMemo(() => alerts()[0]);
+  const dismiss = () => setAlerts((q) => q.slice(1));
+  createEffect(() => {
+    const current = alert();
+    if (!current) return;
+    const timer = window.setTimeout(dismiss, 6000);
+    onCleanup(() => clearTimeout(timer));
+  });
+  createEffect(() => {
+    const current = alert();
+    if (!current) return;
+    if (
+      quiet(current.name) ||
+      !preferences(current.name).alerts ||
+      !tabs()[current.name]?.some(
+        (l) => l.id === current.id && !l.filtered && !l.is_deleted,
+      )
+    )
+      dismiss();
+  });
   function notify(name: string, lines: Line[]) {
     const who = d.mention || username();
-    const hit = lines.find(
-      (l) =>
-        highlight(name, l, who) &&
-        l.sender.username.toLowerCase() !== username().toLowerCase(),
-    );
-    if (hit && preferences(name).alerts) {
-      setAlert({ name, id: hit.id, user: hit.sender.username });
-      clearTimeout(timer);
-      timer = window.setTimeout(() => setAlert(), 6000);
+    const hits = observe(name, lines, who, username());
+    if (hits.length && preferences(name).alerts && !quiet(name)) {
+      signal(name, hits[0].sender.username);
+      setAlerts((q) =>
+        q.concat(
+          hits
+            .slice(0, Math.max(0, 50 - q.length))
+            .map((l) => ({ name, id: l.id, user: l.sender.username })),
+        ),
+      );
       flash();
     }
     for (const g of d.groups)
       if (g.active !== name && g.tabs.some((t) => t.name === name)) {
         const k = key(g, name);
         unread[k] = (unread[k] ?? 0) + lines.length;
-        if (hit || lines.some((l) => personal(l, who))) mentions[k] = true;
+        if (hits.length || lines.some((l) => personal(l, who)))
+          mentions[k] = true;
       }
   }
   function activate(g: Group, name: string) {
@@ -405,6 +499,7 @@ export default function App() {
     fail("");
     try {
       const name = await fetchRoom(input);
+      visited(name);
       if (!d.groups.includes(g)) g = focused();
       const dest = refresh
         ? g
@@ -500,6 +595,7 @@ export default function App() {
     if (closing) {
       if (!all().some((x) => x.name === t.name)) {
         streams.delete(t.name);
+        catalogTask(t.name);
         forgetTools(t.name);
         setTabs((old) => {
           const next = { ...old };
@@ -631,6 +727,7 @@ export default function App() {
       for (const name of [...streams.keys()]) {
         if (!needed.has(name)) {
           streams.delete(name);
+          catalogTask(name);
           forgetTools(name);
           setTabs((prev) => {
             const result = { ...prev };
@@ -657,6 +754,17 @@ export default function App() {
   }
   function shortcuts(e: KeyboardEvent) {
     if (settingsOpen()) return;
+    if (
+      e.key === "Escape" &&
+      hub() &&
+      !panel() &&
+      !surface() &&
+      !dialog() &&
+      !accountOpen()
+    ) {
+      displayHub("");
+      return;
+    }
     if (surface()) {
       if (e.key === "Escape") display("");
       return;
@@ -672,7 +780,9 @@ export default function App() {
       i = g.tabs.findIndex((t) => t.name === g.active),
       t = g.tabs[i],
       k = e.key.toLowerCase();
-    if (k === ",") openSettings();
+    if (k === "b") displayHub(hub() ? "" : "Channels");
+    else if (k === "i") displayHub("Inbox");
+    else if (k === ",") openSettings();
     else if (k === "f") display("messages");
     else if (k === "t" && e.shiftKey) {
       const b = closed.pop();
@@ -723,7 +833,7 @@ export default function App() {
     window.addEventListener("pointercancel", end);
   }
   return (
-    <main onPointerDown={() => setMenu()}>
+    <main classList={{ withHub: !!hub() }} onPointerDown={() => setMenu()}>
       <Titlebar />
       <Show when={alert()} keyed>
         {(a) => (
@@ -742,13 +852,20 @@ export default function App() {
                       !g.mentionsOnly &&
                       g.tabs.some((tab) => tab.name === a.name),
                   );
-                  if (g) activate(g, a.name);
-                  setAlert();
+                  if (g) {
+                    activate(g, a.name);
+                    requestAnimationFrame(() => revealMessage(a.name, a.id));
+                  }
+                  dismiss();
                 }}
               >
-                ✦ {a.name} · @{a.user}
+                ✦ {a.name} · @{a.user}{" "}
+                <Show when={alerts().length > 1}>
+                  {" "}
+                  (+{alerts().length - 1})
+                </Show>
               </button>
-              <button aria-label={t("dismissAlert")} onClick={() => setAlert()}>
+              <button aria-label={t("dismissAlert")} onClick={dismiss}>
                 ×
               </button>
             </aside>
@@ -757,6 +874,45 @@ export default function App() {
       </Show>
       <header class="top">
         <div class="utilities">
+          <button
+            class="hubButton"
+            aria-label={L("Channel sidebar", "Kanal paneli")}
+            title="Ctrl+B"
+            aria-pressed={hub() === "Channels"}
+            onClick={() => displayHub(hub() === "Channels" ? "" : "Channels")}
+          >
+            <svg
+              width="18"
+              height="18"
+              viewBox="0 0 20 20"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.7"
+            >
+              <path d="M2 4h16M2 10h16M2 16h16" />
+            </svg>
+          </button>
+          <button
+            class="hubButton"
+            aria-label={L("Notification center", "Bildirim merkezi")}
+            title="Ctrl+I"
+            aria-pressed={hub() === "Inbox"}
+            onClick={() => displayHub(hub() === "Inbox" ? "" : "Inbox")}
+          >
+            <svg
+              width="18"
+              height="18"
+              viewBox="0 0 20 20"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.6"
+            >
+              <path d="M3 14h14l-2-3V8a5 5 0 0 0-10 0v3zM8 17h4" />
+            </svg>
+            <Show when={unreadEvents()}>
+              <sup>{unreadEvents() > 99 ? "99+" : unreadEvents()}</sup>
+            </Show>
+          </button>
           <For each={["messages", "archive", "layouts"]}>
             {(key, i) => (
               <button
@@ -803,6 +959,19 @@ export default function App() {
         <Settings channel={focused().active} />
         <Account />
       </header>
+      <Hub
+        tabs={tabs()}
+        active={focused().active}
+        open={(n, id) => {
+          const g = d.groups.find(
+            (g) => !g.mentionsOnly && g.tabs.some((t) => t.name === n),
+          );
+          if (g) {
+            activate(g, n);
+            if (id) requestAnimationFrame(() => revealMessage(n, id));
+          } else void open(n, focused());
+        }}
+      />
       <div class="board" ref={board}>
         <Show when={ready()}>
           <For each={d.groups}>

@@ -38,9 +38,12 @@ To send messages, [connect your Kick developer application](docs/guide.md#sign-i
 
 | Task | How to do it |
 | --- | --- |
-| Follow several channels | Arrange up to 32 channels in 12 panels. Save a layout or move a read-only chat to another monitor. |
+| Follow several channels | Arrange up to 32 channels in 12 panels. Save a layout or move a chat to another monitor. |
 | Reply without losing your place | Right-click a message to reply, quote, or copy it. Type `@` to complete a username. Each tab keeps its own draft. |
+| Choose an emote | Open the [emote picker](docs/guide.md#choosing-emotes), type a colon to complete a code or right-click a favorite. |
 | Catch important messages | Highlight phrases and mentions, enable taskbar alerts, or ignore a user in one channel. |
+| Organize channels | Open **Ctrl+B** to group channels, star favorites and filter live streams. |
+| Review activity | Use **Ctrl+I** for mentions and highlights. The Review tab flags potential spam for manual inspection. |
 | Look up a conversation | Press **Ctrl+F** to search by text, sender, channel, or date. Enable the local SQLite archive to search beyond the live buffer. |
 | Moderate a channel | Review a message in the user card, apply a timeout preset, or use [moderation commands](docs/guide.md#moderation-and-custom-commands). |
 | Show chat on stream | Start an [OBS overlay](docs/guide.md#local-filtering-and-obs) from **Channel tools** and paste its local URL into a Browser Source. |
@@ -66,9 +69,11 @@ To send messages, [connect your Kick developer application](docs/guide.md#sign-i
 
 ## Privacy and storage
 
-Open **Settings** with **Ctrl + ,** to switch between Dark, Light and System themes, search preferences or manage the active channel. [Settings guide](docs/guide.md#settings)
+After a connection interruption, Chatty checks recent history for missed messages. **Settings → Diagnostics → Show connections** shows recovery status and possible gaps.
 
-The [message archive](docs/guide.md#archive-and-message-search) is off by default. If enabled, it stores messages in an unencrypted local database. Drafts and custom commands are also stored locally. Hover previews can contact external sites. You can disable them under **Settings → Links & Media**.
+Open **Settings** with **Ctrl + ,** to choose English or Turkish, adjust colors and typography, set quiet hours or configure Windows integration. See [workspace shortcuts and search](docs/guide.md#workspace-and-notifications). [Settings guide](docs/guide.md#settings)
+
+The [message archive](docs/guide.md#archive-and-message-search) is off by default. If enabled, it stores messages in an unencrypted local database. Drafts, personal notes, favorites and custom commands are also stored locally. Hover previews can contact external sites. You can disable them under **Settings → Links & Media**.
 
 Chatty is an independent project. Some features use unofficial Kick endpoints and may stop working if those endpoints change.
 

@@ -6,7 +6,11 @@
 
 Enter a Kick channel name or URL. Chatty loads recent history and starts a read-only Centrifugo subscription. Each distinct channel uses one socket and a 1,000-message memory buffer. Closing the last view cancels the stream. History stays in memory unless you enable the local archive.
 
-Live chat indicates subscription acknowledgement, not broadcaster status. Connections retry after disconnects. Messages during outages can be missed. Refresh retrieves recent history. Kick's unofficial endpoints may change.
+Live chat indicates subscription acknowledgement, not broadcaster status. After a disconnect Chatty subscribes again, then checks one page of recent history with a five-second timeout. It merges newer messages by ID in timestamp order without replaying alerts. A timer gap of at least 12 seconds (for example, after Windows sleep) also triggers a fresh connection. Long outages can leave gaps. Refresh retrieves recent history. Kick's unofficial endpoints may change.
+
+### Connection diagnostics
+
+Open **Settings → Diagnostics → Show connections**. While open, this view updates every five seconds. It shows per-channel session counts, the last live message or deletion time, the last interruption and whether recent history overlapped the buffer. A missing overlap means completeness could not be verified. The counters reset when the last view of a channel closes. Diagnostics contain no message content, credentials or socket tokens.
 
 ## Tabs and panels
 
@@ -18,7 +22,7 @@ The versioned layout.json file in the application config directory contains chan
 
 ## Separate windows and layouts
 
-Choose **Open in new window** from a tab menu to open an independent chat view. Move it to another monitor using Windows. Up to eight secondary views per channel share the same stream and buffer. Closing a tab leaves its secondary windows running. Closing the main window exits the application. Secondary windows are temporary and do not include a message composer.
+Choose **Open in new window** from a tab menu to open an independent chat view. Move it to another monitor using Windows. Up to eight secondary views per channel share the same stream and buffer. Closing a tab leaves its secondary windows running. Closing the main window exits the application. Secondary windows share the signed-in account and have independent, temporary drafts.
 
 Choose **Layouts** in the toolbar. Viewer merges tabs. Moderator adds a mentions panel for the selected chat. Broadcaster adds a second chat slot below the mentions panel. Use the @ button to choose a mention name. Presets do not grant account permissions.
 
@@ -35,6 +39,12 @@ Select the sliders in the top toolbar or press **Ctrl + ,**. Search by setting o
 Under **Appearance**, choose **Dark** (default), **Light** or **System**. System tracks the Windows app theme. Open chat windows share these preferences.
 
 **Advanced** exports theme, chat density, text size, emote, badge and link preferences as JSON. Import and reset require confirmation. Check enabled options before applying a file, especially those that contact other sites. Accounts, channel rules, commands, layouts, drafts and archives are excluded.
+
+### Choosing emotes
+
+When signed in, click the smile button or type a colon followed by an emote name. Choose with the arrow keys and Tab or Enter. Kick selections insert an emote marker. Third-party selections insert the provider's text code. Only compatible clients render these codes as images. **SUB** marks subscriber emotes and Kick decides eligibility.
+
+Filter by channel or provider. Right-click a tile or use the star in its preview to save a favorite. You can also right-click an image in chat. Favorites and recent selections are shared locally and only show items in the current catalog. Hover over chat emotes to enlarge them. **Settings → Emotes & Badges** adjusts their size from 20 to 56 pixels. A 7TV overlay emote follows its base emote in the message.
 
 ### Chat appearance
 
@@ -77,6 +87,10 @@ Use the reply arrow or right-click **Reply to message** for a native Kick reply.
 
 Type `@` to suggest recent visible chatters and the broadcaster in the current channel. Use the arrow keys and Enter or Tab, or click a name to insert it. Tab also completes a partial name without an initial @. Escape dismisses suggestions first, then cancels a reply without erasing the text.
 
+Press Tab repeatedly to cycle through matching usernames. Type a partial slash command and press Tab to complete it. Up and Down at the edges of the input recall up to 50 successful sends in the tab's in-memory history. Down returns to the unfinished draft. Recalling text does not send it or restore its old reply target. The composer shows detected link hosts locally and expands for multiple lines.
+
+Signed-in composers check public Kick channel and viewer information roughly once a minute. The mode strip shows follower duration when available, subscriber and emote restrictions, slow mode and known timeout expiry. Slow mode counts down after an accepted message in Chatty. These checks cannot account for sends from other devices. Kick makes the final decision. If delivery is uncertain, check the chat before manually retrying.
+
 ## Moderator and broadcaster tools
 
 Select a username to open the user card and search the messages retained in the current channel buffer. Select a particular message to make it the target. Deleted messages stay in memory as flagged rows and appear as placeholders.
@@ -97,6 +111,8 @@ Open Channel tools or enter `/commands` to manage up to 100 local message templa
 
 ### User cards and stream information
 
+**Notes & appearance** stores a per-channel personal note, nickname color and highlight preference in unencrypted WebView storage. These preferences are shared by accounts using this Windows profile. **Archived messages** searches local recordings by channel, username, text and dates. Username matches may include another person if a name changes hands. Top emotes count only visible buffered messages. A moderator's action list covers this session's actions in Chatty.
+
 Click a sender to see their public Kick profile, channel roles, badges and available follow or subscription details. Message counts and timestamps describe visible messages in the current chat buffer only. Local history remains available if Kick cannot return a matching profile.
 
 Click the channel name in the chat header to check the stream title, category, language, viewers, elapsed time, followers and chat restrictions. The panel refreshes every minute while open. A failed refresh retains the last successful snapshot with a warning. The Kick button opens the public channel in your browser.
@@ -107,9 +123,9 @@ Open Channel tools next to Refresh. Enter one literal phrase per line and apply 
 
 Click a username and select **Ignore in this channel** to hide their messages. Remove names from the comma-separated list in Channel tools and apply to restore them. Hidden phrases and ignored names persist in the local filters.json file. They also suppress notifications, OBS output, new archive entries and archive search results. Existing archive records are retained.
 
-Channel tools also lets you highlight comma-separated phrases in amber and personal mentions or replies in green. Set your mention name with @ or sign in. Enable live alerts to show the channel and sender in a clickable banner. When Chatty is in the background it also requests Windows taskbar attention, at most once every five seconds. Alerts are off by default. These preferences are saved per channel in WebView storage.
+Channel tools also lets you highlight comma-separated phrases in amber and personal mentions or replies in green. Set your mention name with @ or sign in. Enable live alerts to show the channel and sender in a clickable banner. When Chatty is in the background it also requests Windows taskbar attention, at most once every five seconds. Banners appear in arrival order for six seconds each. Dismiss one to advance. The queue holds 50 alerts including the current banner and discards additional alerts while full. Deleted or filtered messages are skipped. Alerts are off by default. These preferences are saved per channel in WebView storage.
 
-Choose Start overlay and paste the copied URL into an OBS Browser Source on the same computer. The transparent page displays the most recent 25 unfiltered, undeleted messages as plain text. No account is required. The HTTP and WebSocket server binds only to 127.0.0.1. Anyone with local access and the URL can read the overlay. Stop overlay to invalidate the URL. Starting it again creates a new URL. Closing the last view stops its overlay.
+Choose Start overlay and paste the copied URL into an OBS Browser Source on the same computer. The transparent page displays the most recent 25 unfiltered, undeleted messages with emotes. Images are served through the local cache for visible rows only. Missing images fall back to text. The overlay renders emotes independently of desktop appearance settings. No account is required. The HTTP and WebSocket server binds only to 127.0.0.1. Anyone with local access and the URL can read the overlay. Stop overlay to invalidate the URL. Starting it again creates a new URL. Closing the last view stops its overlay.
 
 Moderation tests use mock HTTP responses. The local overlay test uses a real loopback socket. Browser tests simulate desktop IPC and check rendering independently of OBS.
 
@@ -118,10 +134,14 @@ Moderation tests use mock HTTP responses. The local overlay test uses a real loo
 Open **Message archive** in the toolbar to record new live messages across open channels. Recording is off by default. Chatty creates an unencrypted SQLite file at `%LOCALAPPDATA%\app.chatty.desktop\archive.db` on first enable. SQLite is bundled with the app. No database server is needed.
 
 - Retention defaults to 30 days and accepts 1–3,650 days. Saving a shorter period permanently removes expired rows. Cleanup also runs at startup and hourly while the app runs.
-- Disabling recording keeps existing entries subject to retention. Initial history pages and messages hidden by a filter at arrival are excluded. A deletion observed by the running client removes the matching archived message. Events missed during disconnects cannot be reconciled automatically.
+- Disabling recording keeps existing entries subject to retention. Initial history pages and messages hidden by a filter at arrival are excluded. A deletion observed by the running client removes the matching archived message. Recovered messages are recorded if archiving is active. Deletions missed during disconnects may remain in the archive.
 - Writes use a bounded background queue. If the disk fails or the queue fills, some messages may be missing. The archive indicator checks for errors every 30 seconds.
 
-Press **Ctrl+F** or choose **Search messages**. Select open channels or the archive, enter a literal substring, and optionally specify an exact channel, username and inclusive local dates. Clear the prefilled channel to search across channels. Search ignores case and shows 50 results at a time, newest first. Open-channel results are limited to the current in-memory buffers.
+Press **Ctrl+F** or choose **Search messages**. Select open channels or the archive, enter a literal substring, and optionally specify an exact channel, username and inclusive local dates. Clear the prefilled channel to search across channels. Search ignores case and shows 50 results at a time, newest first. Open-channel results are limited to the current in-memory buffers. Search results and user history share the chat emote renderer. Kick markers with or without a name are supported. Third-party codes use currently loaded catalogs, so channel-specific codes may appear as text after closing the channel.
+
+## Desktop content policy
+
+The packaged app restricts scripts to local assets and permits Tauri IPC. Images use local, blob or data URLs. Inline styles remain enabled for dynamic layout and user colors. The separate OBS page uses a hash for its script and serves emotes from its own loopback origin.
 
 ## Release notifications
 
@@ -166,3 +186,21 @@ Use Windows x64 with Microsoft Edge, WebView2, Node.js 24 and pnpm 11. Install t
 4. Run `pnpm release:windows` to test, build the Windows installer and generate SHA256SUMS.txt in `src-tauri/target/release/windows-VERSION/`. This requires no signing keys.
 
 Publish the installer, chatty.exe and SHA256SUMS.txt together under a stable vMAJOR.MINOR.PATCH tag. Keep previous releases intact.
+
+## Workspace and notifications
+
+- Press **Ctrl+B** for the sidebar. Type a channel and press Enter to open it. Star up to 64 favorites and enter a group name for the active channel. Recent channels, favorites and groups are local to this computer. The sidebar does not import your Kick following list.
+- The sidebar checks channel metadata while open. Enabling favorite live alerts keeps checking favorites in the background. A transition from offline to live triggers an alert. Opening Chatty during an existing broadcast does not.
+- Press **Ctrl+I** for the last 200 mentions and highlights. Click a message to jump to its row. The inbox and review queue refer to messages in the live buffer. Closing a channel or removing a message can remove the corresponding entry.
+- **Review** flags repeated messages, bursts, multiple links, excessive emotes and uppercase text. Click a flag to inspect the sender. No automatic timeout, deletion or ban is issued.
+- Use **Settings → Notifications & Highlights** for quiet hours, muted channels, sounds, Windows notifications and a channel-specific Rust regex. Enable live alerts in channel tools. Quiet hours use local time and may cross midnight. Quiet mode keeps inbox entries. Desktop alerts omit message text.
+- **Settings → General** switches between English and Turkish. Some advanced tools still use English. Appearance and Chat include dark palettes, custom colors, font, spacing, row separators and timestamp controls.
+- **Settings → Windows** offers minimize to tray, always on top, optional startup in the tray and a global **Ctrl+Shift+Space** shortcut to reveal Chatty. Left-click the tray icon to restore the main window. Right-click to exit.
+
+### Search tips
+
+Press **Ctrl+F** and try `channel:levo from:alice has:link after:2026-01-01 before:2026-02-01 hello`. Dates use local midnight and the upper bound is exclusive. Use one content filter per query, either `has:link` or `has:emote`. SQLite builds an FTS5 trigram index on the first archive upgrade. Shorter searches still use substring matching.
+
+Context shows up to 50 messages within 30 seconds on either side. JSON, CSV and TXT export the current page only. Bookmarks save a search for that channel, author and millisecond. They share 20 local slots with saved queries. They do not preserve expired messages. Saved queries can contain private search terms and survive archive deletion. Remove them separately with the × button. Exported files are independent copies.
+
+Open Message archive to inspect database size, exclude a channel from new writes or clear its history. Exclusion preserves existing rows. SQLite can reuse freed space without shrinking the file.

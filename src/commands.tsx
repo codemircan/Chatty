@@ -1,7 +1,8 @@
+import { localized } from "./options";
 import { createSignal, For, Show } from "solid-js";
 import i18n from "i18next";
 import type { VisualLine } from "./visuals";
-const t = (s: string) => String(i18n.t(s));
+const t = (s: string) => String(localized(s));
 const actions = ["timeout", "ban", "unban", "delete"] as const;
 type Action = (typeof actions)[number];
 type Review = {
@@ -259,9 +260,14 @@ export function recordEvent(e: Omit<Event, "time">) {
     ].slice(0, 100),
   );
 }
-export function ModHistory(p: { name: string; actor: string }) {
+export function ModHistory(p: { name: string; actor: string; user?: string }) {
   const entries = () =>
-    events().filter((e) => e.name === p.name && e.actor === p.actor);
+    events().filter(
+      (e) =>
+        e.name === p.name &&
+        e.actor === p.actor &&
+        (!p.user || p.user === e.user),
+    );
   return (
     <details class="commandBox">
       <summary>

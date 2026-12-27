@@ -1,3 +1,6 @@
+import { localized } from "./options";
+import { createPicker } from "./picker";
+import { composeTools, resetModes } from "./composeTools";
 import {
   clearEvents,
   command,
@@ -12,7 +15,7 @@ import type { Tab } from "./dock";
 import { createSignal, Show, onMount, onCleanup } from "solid-js";
 import { invoke } from "@tauri-apps/api/core";
 import i18n from "i18next";
-const t = (s: string) => String(i18n.t(s));
+const t = (s: string) => String(localized(s));
 const message = (e: unknown) =>
   i18n.exists(String(e)) ? String(e) : "network";
 export const [username, setUsername] = createSignal("");
@@ -53,6 +56,7 @@ export function Account() {
         secret: values.get("secret") ?? "",
       });
       setUsername(name);
+      localStorage.setItem("chatty.accountChanged", crypto.randomUUID());
       show(false);
     } catch (e) {
       if (e !== "cancelled") fail(message(e));
@@ -64,8 +68,10 @@ export function Account() {
     try {
       await invoke("logout");
       clearEvents();
+      resetModes();
       pruneDrafts(username(), []);
       setUsername("");
+      localStorage.setItem("chatty.accountChanged", crypto.randomUUID());
       fail("");
       show(false);
     } catch (e) {
@@ -198,6 +204,23 @@ function Editor(props: { user: string; tab: Tab; lines: VisualLine[] }) {
     tab.name,
     write,
   );
+  const picker = createPicker(tab.name, () => box, write);
+  const tools = composeTools(
+    tab.name,
+    user,
+    () => box,
+    draft,
+    write,
+    state.history,
+  );
+  const refresh = () => {
+    mentions.refresh();
+    picker.refresh();
+  };
+  const dismiss = () => {
+    mentions.dismiss();
+    picker.dismiss();
+  };
   const parent = () =>
     state.reply
       ? props.lines.find(
@@ -213,11 +236,17 @@ function Editor(props: { user: string; tab: Tab; lines: VisualLine[] }) {
   const hint = () => commandHint(tab.name, draft());
   const count = () => Array.from(draft()).length;
   const disabled = () =>
-    busy() || (!!state.reply && !parent()) || !draft().trim() || count() > 500;
+    busy() ||
+    (tools.blocked() &&
+      !draft().trimStart().startsWith("/") &&
+      !isTemplate(tab.name, draft())) ||
+    (!!state.reply && !parent()) ||
+    !draft().trim() ||
+    count() > 500;
   async function send() {
     if (disabled()) return;
     const content = draft();
-    mentions.dismiss();
+    dismiss();
     const parsed = command(tab.name, content, user, props.lines, state.reply);
     if (parsed) {
       if (parsed.error) state.error = parsed.error;
@@ -254,6 +283,7 @@ function Editor(props: { user: string; tab: Tab; lines: VisualLine[] }) {
         content,
         ...(state.reply ? { replyToMessageId: state.reply } : {}),
       });
+      if (username() === user) tools.success(content);
       saveDraft(user, tab, state, "", "");
     } catch (e) {
       state.error = message(e);
@@ -264,8 +294,10 @@ function Editor(props: { user: string; tab: Tab; lines: VisualLine[] }) {
   return (
     <Show when={username()}>
       <div class="composer">
+        <tools.Status />
+        <picker.Suggestions />
         <mentions.List />
-        <Show when={hint()}>
+        <Show when={!picker.suggesting() && hint()}>
           <aside class="commandHint">{hint()}</aside>
         </Show>
         <Show when={state.reply}>
@@ -277,7 +309,7 @@ function Editor(props: { user: string; tab: Tab; lines: VisualLine[] }) {
               {(line) => (
                 <span>
                   <b>
-                    {i18n.t("replyingTo", { user: line().sender.username })}
+                    {localized("replyingTo", { user: line().sender.username })}
                   </b>{" "}
                   {line().parts?.length
                     ? line()
@@ -301,9 +333,20 @@ function Editor(props: { user: string; tab: Tab; lines: VisualLine[] }) {
           <aside role="alert">{t("draftUnsaved")}</aside>
         </Show>
         <Show when={error()}>
-          <aside role="alert">{t(error())}</aside>
+          <aside role="alert">
+            {t(error())}{" "}
+            <Show
+              when={["limited", "rejected", "unknownSend", "network"].includes(
+                error(),
+              )}
+            >
+              <button disabled={disabled()} onClick={() => void send()}>
+                Retry send
+              </button>
+            </Show>
+          </aside>
         </Show>
-        <div>
+        <div class="composeRow">
           <textarea
             ref={box}
             aria-autocomplete="list"
@@ -311,23 +354,31 @@ function Editor(props: { user: string; tab: Tab; lines: VisualLine[] }) {
             aria-activedescendant={mentions.active()}
             rows="1"
             aria-label={t("write")}
-            placeholder={String(i18n.t("writeTo", { channel: tab.name }))}
+            placeholder={String(localized("writeTo", { channel: tab.name }))}
             value={draft()}
             disabled={busy()}
             onInput={(e) => {
+              tools.edited();
               write(e.currentTarget.value);
-              if (e.isComposing) mentions.dismiss();
-              else mentions.refresh();
+              if (e.isComposing) dismiss();
+              else refresh();
             }}
-            onCompositionEnd={mentions.refresh}
-            onBlur={mentions.dismiss}
-            onClick={mentions.refresh}
+            onCompositionEnd={refresh}
+            onBlur={dismiss}
+            onClick={refresh}
             onKeyUp={(e) => {
               if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key))
-                mentions.refresh();
+                refresh();
             }}
             onKeyDown={(e) => {
-              if (e.isComposing || e.keyCode === 229 || mentions.key(e)) return;
+              if (
+                e.isComposing ||
+                e.keyCode === 229 ||
+                picker.key(e) ||
+                mentions.key(e) ||
+                tools.key(e)
+              )
+                return;
               if (e.key === "Escape" && state.reply) {
                 e.preventDefault();
                 cancelReply();
@@ -339,6 +390,7 @@ function Editor(props: { user: string; tab: Tab; lines: VisualLine[] }) {
               }
             }}
           />
+          <picker.Button disabled={busy()} />
           <Show when={count() > 400}>
             <small>{count()}/500</small>
           </Show>

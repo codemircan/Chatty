@@ -1,11 +1,15 @@
+import { localized } from "./options";
+import { options } from "./options";
+import { Portal } from "solid-js/web";
+import { person } from "./people";
 import { linkedText } from "./links";
 import { createSignal, createEffect, onCleanup, For, Show } from "solid-js";
 import { invoke } from "@tauri-apps/api/core";
 import { createMutable } from "solid-js/store";
-import i18n from "i18next";
-type Part = { text: string; url?: string; source: string };
+type Part = { overlay?: boolean; text: string; url?: string; source: string };
 type Badge = { name: string; image_url: string };
 export type VisualLine = {
+  regex_hit?: boolean;
   reply?: { id: string; username: string };
   is_deleted?: boolean;
   ignored?: boolean;
@@ -93,7 +97,7 @@ export function imageUrl(source: () => string | undefined) {
   });
   return src;
 }
-function Icon(p: {
+export function Icon(p: {
   url: string;
   name: string;
   source: string;
@@ -101,21 +105,56 @@ function Icon(p: {
 }) {
   const src = imageUrl(() => p.url);
   const [bad, fail] = createSignal("");
+  const [point, hover] = createSignal<{ left: number; top: number }>();
   return (
     <Show when={src() && bad() !== src()} fallback={p.badge ? null : p.name}>
-      <img
-        class={p.badge ? "badge" : "emote"}
-        alt={p.name}
-        src={src()}
-        title={p.name + " · " + p.source}
-        onError={() => fail(src())}
-      />
+      <>
+        <img
+          data-emote={p.badge ? undefined : p.url + "|" + p.name}
+          onMouseEnter={(e) => {
+            if (!p.badge && e.currentTarget.closest(".message")) {
+              const r = e.currentTarget.getBoundingClientRect();
+              hover({
+                left: Math.max(6, Math.min(innerWidth - 170, r.left - 50)),
+                top: r.top > 148 ? r.top - 140 : r.bottom + 6,
+              });
+            }
+          }}
+          onMouseLeave={() => hover()}
+          onContextMenu={() => hover()}
+          class={p.badge ? "badge" : "emote"}
+          alt={p.name}
+          src={src()}
+          title={p.name + " · " + p.source}
+          onError={() => fail(src())}
+        />
+        <Show when={point()}>
+          {(pt) => (
+            <Portal>
+              <div
+                class="emoteHover"
+                style={{ left: pt().left + "px", top: pt().top + "px" }}
+              >
+                <img src={src()} alt="" />
+                <strong>{p.name}</strong>
+                <small>{p.source}</small>
+              </div>
+            </Portal>
+          )}
+        </Show>
+      </>
     </Show>
   );
 }
-export function VisualMessage(p: { line: VisualLine; inspect: () => void }) {
+export function VisualMessage(p: {
+  channel: string;
+  line: VisualLine;
+  inspect: () => void;
+}) {
   const sender = () => p.line.sender;
-  const style = () => (styles.value() ? profiles[sender().id ?? 0] : undefined);
+  const custom = () => person(p.channel, p.line).color;
+  const style = () =>
+    !custom() && styles.value() ? profiles[sender().id ?? 0] : undefined;
   createEffect(() => {
     if (styles.value()) request(sender().id ?? 0);
   });
@@ -132,7 +171,16 @@ export function VisualMessage(p: { line: VisualLine; inspect: () => void }) {
   return (
     <>
       <Show when={badges.value()}>
-        <For each={sender().identity?.badges_v2}>
+        <For
+          each={sender().identity?.badges_v2?.filter(
+            (b) =>
+              !options.hiddenBadges
+                .toLowerCase()
+                .split(",")
+                .map((s) => s.trim())
+                .includes(b.name.toLowerCase()),
+          )}
+        >
           {(b) => <Icon badge url={b.image_url} name={b.name} source="Kick" />}
         </For>
         <Show when={style()?.badge}>
@@ -141,13 +189,13 @@ export function VisualMessage(p: { line: VisualLine; inspect: () => void }) {
       </Show>
       <button
         class="nickname"
-        aria-label={String(i18n.t("inspect", { user: sender().username }))}
+        aria-label={String(localized("inspect", { user: sender().username }))}
         onClick={p.inspect}
       >
         <bdi
           classList={{ painted: !!background() }}
           style={{
-            "--nick": sender().identity?.color,
+            "--nick": custom() || sender().identity?.color,
             "background-image": background(),
           }}
         >
@@ -157,34 +205,89 @@ export function VisualMessage(p: { line: VisualLine; inspect: () => void }) {
       <Show when={!p.line.filtered && !p.line.is_deleted && p.line.reply}>
         {(r) => <span class="replyTag">↪ @{r().username} </span>}
       </Show>
-      <span class="message" dir="auto">
-        <Show
-          when={!p.line.filtered && !p.line.is_deleted}
-          fallback={
-            <em class="muted">
-              {i18n.t(p.line.is_deleted ? "deleted" : "filtered")}
-            </em>
-          }
-        >
-          <Show
-            when={p.line.parts?.length}
-            fallback={linkedText(p.line.content, previews.value)}
-          >
-            <For each={p.line.parts}>
-              {(part) => (
-                <Show
-                  when={part.url && emotes.value()}
-                  fallback={
-                    part.url ? part.text : linkedText(part.text, previews.value)
-                  }
-                >
-                  <Icon url={part.url!} name={part.text} source={part.source} />
-                </Show>
-              )}
-            </For>
-          </Show>
-        </Show>
-      </span>
+      <MessageBody line={p.line} links />
     </>
+  );
+}
+
+function stacked(parts: Part[]) {
+  const result: (Part & { layers?: Part[] })[] = [];
+  for (const part of parts) {
+    if (part.overlay && part.url) {
+      const whitespace =
+        result.length > 1 &&
+        !result[result.length - 1].text.trim() &&
+        !result[result.length - 1].url;
+      const prior = result[result.length - (whitespace ? 2 : 1)];
+      if (prior?.url) {
+        if (whitespace) result.pop();
+        result[result.length - 1] = {
+          ...prior,
+          layers: [...(prior.layers ?? []), part],
+        };
+        continue;
+      }
+    }
+    result.push(part);
+  }
+  return result;
+}
+export function MessageBody(p: {
+  line: Pick<VisualLine, "content" | "parts" | "filtered" | "is_deleted">;
+  links?: boolean;
+  needle?: string;
+}) {
+  const text = (value: string) => {
+    if (p.links) return linkedText(value, previews.value);
+    const needle = p.needle?.trim();
+    if (!needle || needle.length > 512) return value;
+    const escaped = Array.from(needle)
+      .map((c) => "\\u{" + c.codePointAt(0)!.toString(16) + "}")
+      .join("");
+    return value
+      .split(new RegExp("(" + escaped + ")", "giu"))
+      .map((s, i) => (i % 2 ? <mark>{s}</mark> : s));
+  };
+  return (
+    <span class="message" dir="auto">
+      <Show
+        when={!p.line.filtered && !p.line.is_deleted}
+        fallback={
+          <em class="muted">
+            {localized(p.line.is_deleted ? "deleted" : "filtered")}
+          </em>
+        }
+      >
+        <Show when={p.line.parts?.length} fallback={text(p.line.content)}>
+          <For
+            each={
+              emotes.value()
+                ? stacked(p.line.parts ?? [])
+                : (p.line.parts as (Part & { layers?: Part[] })[])
+            }
+          >
+            {(part) => (
+              <Show
+                when={part.url && emotes.value()}
+                fallback={part.url ? part.text : text(part.text)}
+              >
+                <span classList={{ layered: !!part.layers }}>
+                  <Icon url={part.url!} name={part.text} source={part.source} />
+                  <For each={part.layers}>
+                    {(layer) => (
+                      <Icon
+                        url={layer.url!}
+                        name={layer.text}
+                        source={layer.source}
+                      />
+                    )}
+                  </For>
+                </span>
+              </Show>
+            )}
+          </For>
+        </Show>
+      </Show>
+    </span>
   );
 }

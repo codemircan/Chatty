@@ -8,6 +8,8 @@ use tokio::sync::OnceCell;
 
 #[derive(Clone, Serialize)]
 pub struct Part {
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub overlay: bool,
     pub text: String,
     pub url: Option<String>,
     pub source: &'static str,
@@ -25,7 +27,7 @@ struct Badge {
     image_url: Option<String>,
     selected: Option<bool>,
 }
-type Codes = HashMap<String, (&'static str, String)>;
+type Codes = HashMap<String, (&'static str, String, bool)>;
 #[derive(Default, Clone)]
 pub struct Catalog {
     global: Arc<Codes>,
@@ -33,7 +35,7 @@ pub struct Catalog {
 }
 static GLOBAL: OnceCell<Arc<Codes>> = OnceCell::const_new();
 static TOKENS: LazyLock<regex::Regex> = LazyLock::new(|| {
-    regex::Regex::new(r"\[emote:([0-9]{1,20}):([^\]\r\n]{1,128})\]|[^\s\[]+|\[").unwrap()
+    regex::Regex::new(r"\[emote:([0-9]{1,20})(?::([^\]\r\n]{1,128}))?\]|[^\s\[]+|\[").unwrap()
 });
 
 async fn json_get(c: &Client, url: &str) -> Value {
@@ -49,13 +51,17 @@ fn insert(map: &mut Codes, source: &'static str, name: &Value, url: String) {
     if let Some(n) = name.as_str().filter(|n| !n.is_empty() && n.len() <= 128)
         && crate::media::allowed(&url)
     {
-        map.insert(n.into(), (source, url));
+        map.insert(n.into(), (source, url, false));
     }
 }
 fn seven(map: &mut Codes, set: &Value) {
     for e in set["emotes"].as_array().into_iter().flatten() {
         if let Some(host) = e["data"]["host"]["url"].as_str() {
             insert(map, "7TV", &e["name"], format!("https:{host}/2x.webp"));
+            if let Some(code) = e["name"].as_str().and_then(|n| map.get_mut(n)) {
+                code.2 = e["flags"].as_u64().unwrap_or(0) & 1 != 0
+                    || e["data"]["flags"].as_u64().unwrap_or(0) & 256 != 0;
+            }
         }
     }
 }
@@ -112,6 +118,12 @@ pub async fn load(c: &Client, user: u64) -> Catalog {
     }
 }
 impl Catalog {
+    pub fn global_only() -> Self {
+        Self {
+            global: GLOBAL.get().cloned().unwrap_or_default(),
+            local: Codes::default(),
+        }
+    }
     pub fn decorate(&self, line: &mut Line) {
         if let Some(identity) = &mut line.sender.identity {
             identity.badges_v2.retain(|b| {
@@ -123,33 +135,38 @@ impl Catalog {
                 c.len() == 7 && c.starts_with('#') && c[1..].bytes().all(|b| b.is_ascii_hexdigit())
             });
         }
-        let s = &line.content;
+        line.parts = self.parts(&line.content);
+    }
+    pub fn parts(&self, s: &str) -> Vec<Part> {
         if !s.contains("[emote:")
             && !s
                 .split_whitespace()
                 .any(|word| self.local.contains_key(word) || self.global.contains_key(word))
         {
-            line.parts.clear();
-            return;
+            return Vec::new();
         }
         let mut start = 0;
         let mut parts = Vec::new();
         for cap in TOKENS.captures_iter(s) {
             let m = cap.get(0).unwrap();
-            let (source, url, text) = if let Some(id) = cap.get(1) {
+            let (source, url, text, overlay) = if let Some(id) = cap.get(1) {
                 (
                     "Kick",
                     format!("https://files.kick.com/emotes/{}/fullsize", id.as_str()),
-                    cap[2].to_owned(),
+                    cap.get(2).map_or_else(
+                        || format!("Emote {}", id.as_str()),
+                        |name| name.as_str().to_owned(),
+                    ),
+                    false,
                 )
             } else if (m.start() == 0 || s[..m.start()].ends_with(char::is_whitespace))
                 && (m.end() == s.len() || s[m.end()..].starts_with(char::is_whitespace))
-                && let Some((source, url)) = self
+                && let Some((source, url, overlay)) = self
                     .local
                     .get(m.as_str())
                     .or_else(|| self.global.get(m.as_str()))
             {
-                (*source, url.clone(), m.as_str().to_string())
+                (*source, url.clone(), m.as_str().to_string(), *overlay)
             } else {
                 continue;
             };
@@ -157,12 +174,14 @@ impl Catalog {
                 parts.push(Part {
                     text: s[start..m.start()].into(),
                     url: None,
+                    overlay: false,
                     source: "",
                 })
             }
             parts.push(Part {
                 text,
                 url: Some(url),
+                overlay,
                 source,
             });
             start = m.end();
@@ -174,13 +193,54 @@ impl Catalog {
             parts.push(Part {
                 text: s[start..].into(),
                 url: None,
+                overlay: false,
                 source: "",
             })
         }
-        line.parts = parts;
+        parts
     }
 }
 
+fn kick_items(data: &Value) -> Vec<Value> {
+    let mut items = Vec::new();
+    for group in data.as_array().into_iter().flatten() {
+        for e in group["emotes"].as_array().into_iter().flatten() {
+            let (Some(id), Some(name)) = (e["id"].as_u64(), e["name"].as_str()) else {
+                continue;
+            };
+            if name.is_empty()
+                || name.len() > 128
+                || name.chars().any(|c| c.is_control() || c == '[' || c == ']')
+            {
+                continue;
+            }
+            items.push(json!({"name":name,"source":"Kick","channel":e["channel_id"].is_number(),"sub":e["subscribers_only"]==true,"code":format!("[emote:{id}:{name}]"),"url":format!("https://files.kick.com/emotes/{id}/fullsize")}));
+        }
+    }
+    items
+}
+#[tauri::command]
+pub async fn picker_items(
+    name: String,
+    state: tauri::State<'_, State>,
+) -> Result<Vec<Value>, &'static str> {
+    let name = slug(&name)?;
+    let data = json_get(&state.client, &format!("https://kick.com/emotes/{name}")).await;
+    let mut items = kick_items(&data);
+    let rooms = state.rooms.lock().map_err(|_| "network")?;
+    let cat = &rooms.get(&name).ok_or("missing")?.catalog;
+    for (n, (source, url, overlay)) in cat.local.iter().chain(
+        cat.global
+            .iter()
+            .filter(|(n, _)| !cat.local.contains_key(*n)),
+    ) {
+        if n.starts_with(['/', '!']) || n.contains(char::is_whitespace) {
+            continue;
+        }
+        items.push(json!({"name":n,"source":source,"code":n,"url":url,"channel":cat.local.contains_key(n),"overlay":overlay}));
+    }
+    Ok(items)
+}
 static PAINTS: OnceCell<HashMap<String, String>> = OnceCell::const_new();
 async fn gql(c: &Client, query: String) -> Result<Value, ()> {
     c.post("https://7tv.io/v3/gql")
@@ -271,9 +331,38 @@ mod tests {
         .unwrap()
     }
     #[test]
+    fn id_only_kick_emote() {
+        let mut l = line("hi [emote:282882][emote:123:wave]!");
+        Catalog::default().decorate(&mut l);
+        assert_eq!(
+            l.parts[1].url.as_deref(),
+            Some("https://files.kick.com/emotes/282882/fullsize")
+        );
+        assert_eq!(l.parts[1].text, "Emote 282882");
+        assert_eq!(l.parts[2].text, "wave");
+        assert_eq!(l.parts[3].text, "!");
+    }
+
+    #[test]
+    fn picker_and_overlay() {
+        let items = kick_items(
+            &json!([{"emotes":[{"id":77,"name":"Wave","channel_id":1,"subscribers_only":true},{"id":1,"name":"]bad"}]}]),
+        );
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0]["code"], "[emote:77:Wave]");
+        assert_eq!(items[0]["sub"], true);
+        let mut cat = Catalog::default();
+        seven(
+            &mut cat.local,
+            &json!({"emotes":[{"name":"hat","flags":1,"data":{"host":{"url":"//cdn.7tv.app/emote/a"}}}]}),
+        );
+        assert!(cat.parts("hat")[0].overlay);
+    }
+    #[test]
     fn tokenize() {
         let mut cat = Catalog::default();
-        cat.local.insert("Hey".into(), ("7TV", "test".into()));
+        cat.local
+            .insert("Hey".into(), ("7TV", "test".into(), false));
         let mut l = line("🎉[emote:123:wave][emote:34:ok] Hey Hey! someHey");
         cat.decorate(&mut l);
         assert_eq!(l.parts.iter().filter(|p| p.url.is_some()).count(), 3);
@@ -292,6 +381,8 @@ mod tests {
             .user_agent(concat!("Chatty/", env!("CARGO_PKG_VERSION")))
             .build()
             .unwrap();
+        let items = kick_items(&json_get(&client, "https://kick.com/emotes/levo").await);
+        assert!(items.iter().any(|e| e["channel"] == true));
         let cat = load(&client, 676).await;
         println!("channel {}", cat.local.len());
         let mut urls = vec![(
@@ -302,11 +393,11 @@ mod tests {
             let mut entries: Vec<_> = cat
                 .global
                 .values()
-                .filter(|(p, _)| *p == provider)
+                .filter(|(p, _, _)| *p == provider)
                 .collect();
             println!("{provider} {}", entries.len());
             entries.sort();
-            urls.push(entries[0].clone());
+            urls.push((provider, entries[0].1.clone()));
         }
         assert!(!cat.local.is_empty());
         let profile = profiles(&client, vec![676, 1]).await.unwrap();

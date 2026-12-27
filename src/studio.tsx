@@ -1,3 +1,5 @@
+import { localized } from "./options";
+import { PersonTools } from "./personTools";
 import { Commands, ModHistory, recordEvent, panel, setPanel } from "./commands";
 export { panel, setPanel } from "./commands";
 import { UserDetails, StreamDetails } from "./details";
@@ -13,8 +15,8 @@ import {
 import { invoke } from "@tauri-apps/api/core";
 import i18n from "i18next";
 import { username } from "./account";
-import type { VisualLine } from "./visuals";
-const t = (key: string) => String(i18n.t(key));
+import { MessageBody, type VisualLine } from "./visuals";
+const t = (key: string) => String(localized(key));
 type Panel = NonNullable<ReturnType<typeof panel>>;
 const [running, mark] = createSignal<Record<string, boolean>>({});
 export function activeOverlay(name: string) {
@@ -354,7 +356,21 @@ function Tools(p: Props & { target: Panel }) {
               <Show
                 when={review}
                 fallback={
-                  <UserDetails name={name} line={target} history={history()} />
+                  <>
+                    <UserDetails
+                      name={name}
+                      line={target}
+                      history={history()}
+                    />
+                    <PersonTools
+                      name={name}
+                      line={target}
+                      history={history().filter(
+                        (l) => !l.filtered && !l.is_deleted,
+                      )}
+                      actor={canMod() ? username() : ""}
+                    />
+                  </>
                 }
               >
                 {(r) => (
@@ -399,11 +415,7 @@ function Tools(p: Props & { target: Panel }) {
               >
                 <h3>{t("moderation")}</h3>
                 <blockquote>
-                  {selected()?.is_deleted
-                    ? t("deleted")
-                    : selected()?.filtered
-                      ? t("filtered")
-                      : target.content}
+                  <MessageBody line={selected() ?? target} />
                 </blockquote>
                 <Show
                   when={
@@ -494,14 +506,14 @@ function Tools(p: Props & { target: Panel }) {
                 <Show when={confirm()}>
                   <button class="danger" onClick={() => run("ban")}>
                     {String(
-                      i18n.t("confirmBan", { user: target.sender.username }),
+                      localized("confirmBan", { user: target.sender.username }),
                     )}
                   </button>
                   <button onClick={() => ask("")}>{t("cancel")}</button>
                 </Show>
               </Show>
               <h3>
-                {String(i18n.t("historyCount", { count: history().length }))}
+                {String(localized("historyCount", { count: history().length }))}
               </h3>
               <input
                 aria-label={t("findMessage")}
@@ -518,11 +530,7 @@ function Tools(p: Props & { target: Panel }) {
                     <time>
                       {new Date(m.created_at).toLocaleTimeString(i18n.language)}
                     </time>
-                    {m.is_deleted
-                      ? t("deleted")
-                      : m.filtered
-                        ? t("filtered")
-                        : m.content}
+                    <MessageBody line={m} />
                   </button>
                 )}
               </For>

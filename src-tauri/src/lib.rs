@@ -1,4 +1,5 @@
 mod archive;
+mod desktop;
 mod details;
 mod updates;
 mod windows;
@@ -8,6 +9,7 @@ mod emotes;
 mod links;
 mod live;
 mod media;
+mod recovery;
 mod studio;
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
@@ -35,6 +37,8 @@ struct Line {
     filtered: bool,
     #[serde(skip_deserializing)]
     ignored: bool,
+    #[serde(skip_deserializing)]
+    regex_hit: bool,
 }
 #[derive(Clone, Serialize)]
 struct Reply {
@@ -109,6 +113,7 @@ struct Buffer {
     tools: studio::Tools,
     views: windows::Views,
     revision: u64,
+    health: recovery::Health,
 }
 impl Buffer {
     fn add(&mut self, line: Line) {
@@ -230,6 +235,7 @@ async fn catalog(name: String, state: tauri::State<'_, State>) -> Result<Vec<Lin
     for line in &mut buffer.messages {
         buffer.catalog.decorate(line)
     }
+    buffer.revision = buffer.revision.wrapping_add(1);
     buffer.refresh_extra();
     Ok(buffer
         .messages
@@ -284,8 +290,9 @@ fn start_stream(
     tauri::async_runtime::spawn(async move {
         let run = async {
             let mut delay = 2u64;
+            let mut reconnect = false;
             loop {
-                let result = live::session(&client, channel, room, |mut update| {
+                let session = live::session(&client, channel, room, reconnect, |mut update| {
                     delay = 2;
                     let Ok(mut all) = rooms.lock() else {
                         return false;
@@ -293,6 +300,18 @@ fn start_stream(
                     let Some(b) = all.get_mut(&name) else {
                         return false;
                     };
+                    if update.status == "historyFailed" {
+                        b.health.recovery = "failed";
+                        return true;
+                    }
+                    if update.status == "recovered" {
+                        let fresh = b.recover(update.lines);
+                        if !fresh.is_empty() {
+                            archive.record(&name, &fresh);
+                            b.refresh_all();
+                        }
+                        return true;
+                    }
                     if !update.lines.is_empty() {
                         update.lines.retain_mut(|l| {
                             if l.is_deleted {
@@ -311,26 +330,44 @@ fn start_stream(
                             return true;
                         }
                     }
+                    if !update.lines.is_empty() {
+                        b.health.last_event = Some(chrono::Utc::now().timestamp_millis());
+                    }
                     let targets = b.views.targets(update.status);
                     drop(all);
                     archive.record(&name, &update.lines);
                     windows::deliver(targets, update);
                     true
-                })
-                .await;
+                });
+                let result = tokio::select! {biased;
+                  _=live::wake()=>Err("resume"),
+                  result=session=>result
+                };
                 let Err(code) = result else { break };
+                reconnect = true;
                 if code == "blocked" {
                     delay = 60
                 }
                 if let Ok(mut all) = rooms.lock()
                     && let Some(b) = all.get_mut(&name)
                 {
+                    b.health.disconnects += 1;
+                    b.health.last_error = Some(code);
+                    b.health.recovery = "pending";
                     b.views.publish(&live::Update {
-                        status: if code == "network" { "retry" } else { code },
+                        status: if matches!(code, "network" | "resume") {
+                            "retry"
+                        } else {
+                            code
+                        },
                         lines: vec![],
                     });
                 } else {
                     break;
+                }
+                if code == "resume" {
+                    delay = 2;
+                    continue;
                 }
                 tokio::time::sleep(std::time::Duration::from_millis(
                     delay * 1000 + u64::from(uuid::Uuid::new_v4().as_bytes()[0]),
@@ -376,7 +413,7 @@ fn store_layout(
 async fn asset(
     app: tauri::AppHandle,
     url: String,
-    cache: tauri::State<'_, media::Cache>,
+    cache: tauri::State<'_, std::sync::Arc<media::Cache>>,
 ) -> Result<tauri::ipc::Response, ()> {
     use tauri::Manager;
     let dir = app.path().app_cache_dir().map_err(|_| ())?.join("emotes");
@@ -395,10 +432,36 @@ fn kick_client() -> Client {
 }
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
+            desktop::reveal(app)
+        }))
+        .plugin(tauri_plugin_notification::init())
+        .plugin(
+            tauri_plugin_autostart::Builder::new()
+                .args(["--background"])
+                .build(),
+        )
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .plugin(
+            tauri_plugin_window_state::Builder::default()
+                .with_filter(|label| label == "main")
+                .with_state_flags(
+                    tauri_plugin_window_state::StateFlags::POSITION
+                        | tauri_plugin_window_state::StateFlags::SIZE
+                        | tauri_plugin_window_state::StateFlags::MAXIMIZED,
+                )
+                .build(),
+        )
         .manage(auth::Auth::default())
-        .manage(media::Cache::default())
+        .manage(std::sync::Arc::new(media::Cache::default()))
         .on_window_event(windows::events)
         .setup(|app| {
+            if desktop::tray(app.handle()).is_ok()
+                && std::env::args().any(|v| v == "--background")
+                && let Some(w) = app.get_webview_window("main")
+            {
+                let _ = w.hide();
+            }
             let file = app.path().app_local_data_dir()?.join("archive.db");
             app.manage(State {
                 filters: Mutex::new(studio::Store::open(file.with_file_name("filters.json"))?),
@@ -409,14 +472,20 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            desktop::desktop_alert,
+            desktop::desktop_option,
+            recovery::diagnostics,
             links::link_preview,
             links::open_chat_link,
             updates::check_update,
             updates::open_releases,
+            archive::archive_channel,
             archive::archive_settings,
             archive::search_messages,
             windows::popout,
             windows::attach_chat,
+            emotes::picker_items,
+            details::chat_modes,
             details::user_info,
             details::stream_info,
             recent,
@@ -426,10 +495,12 @@ pub fn run() {
             asset,
             cosmetics,
             catalog,
+            auth::active_user,
             auth::account,
             auth::login,
             auth::cancel_login,
             auth::logout,
+            studio::regex_highlight,
             studio::filter_words,
             studio::overlay,
             studio::tools,
@@ -471,6 +542,7 @@ mod tests {
                 is_deleted: false,
                 filtered: false,
                 ignored: false,
+                regex_hit: false,
             })
         }
         assert_eq!(b.messages.len(), 1000);

@@ -1,3 +1,5 @@
+import { localized } from "./options";
+import { favorite, toggleFavorite } from "./picker";
 import {
   createSignal,
   createEffect,
@@ -7,19 +9,19 @@ import {
   onMount,
 } from "solid-js";
 import { Portal } from "solid-js/web";
-import i18n from "i18next";
 import { draftFor, saveDraft } from "./drafts";
 import type { Tab } from "./dock";
 import { username } from "./account";
 import { setPanel } from "./studio";
 import type { VisualLine } from "./visuals";
 
-const t = (key: string) => String(i18n.t(key));
+const t = (key: string) => String(localized(key));
 type Menu = {
   line: VisualLine;
   x: number;
   y: number;
   link?: string;
+  emote?: string;
   origin: HTMLElement;
 };
 export function readable(line: VisualLine) {
@@ -111,6 +113,8 @@ export function createMessageActions(
       line,
       origin,
       link: link?.href,
+      emote: (e.target as HTMLElement).closest<HTMLImageElement>("img.emote")
+        ?.dataset.emote,
       x: pointer ? e.clientX : r.left + 12,
       y: pointer ? e.clientY : r.bottom,
     });
@@ -181,6 +185,19 @@ export function createMessageActions(
     const { line, link, origin, x, y } = p.target;
     let el!: HTMLDivElement;
     const actions = [
+      ...(p.target.emote
+        ? [
+            {
+              key: favorite(p.target.emote)
+                ? "unfavoriteEmote"
+                : "favoriteEmote",
+              run: () => {
+                toggleFavorite(p.target.emote!);
+                close();
+              },
+            },
+          ]
+        : []),
       { key: "msgCopy", run: () => copy(readable(line)) },
       ...(link ? [{ key: "msgCopyLink", run: () => copy(link) }] : []),
       { key: "msgCopyUser", run: () => copy(line.sender.username) },

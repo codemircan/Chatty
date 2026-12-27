@@ -268,6 +268,10 @@ async fn install(slot: &mut Option<Session>, mut s: Session) -> Result<String> {
     Ok(name)
 }
 #[tauri::command]
+pub async fn active_user(auth: tauri::State<'_, Auth>) -> Result<Option<String>> {
+    Ok(auth.session.lock().await.as_ref().map(|s| s.name.clone()))
+}
+#[tauri::command]
 pub async fn account(auth: tauri::State<'_, Auth>) -> Result<Status> {
     let mut slot = auth.session.lock().await;
     let cfg = managed()?;

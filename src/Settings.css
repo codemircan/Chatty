@@ -171,3 +171,12 @@
     padding: 10px;
   }
 }
+
+.connectionInfo {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  padding: 12px 14px;
+  margin-top: 10px;
+  overflow-wrap: anywhere;
+}

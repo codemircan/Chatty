@@ -1,11 +1,13 @@
+import { localized } from "./options";
+import { options } from "./options";
+import { invoke } from "@tauri-apps/api/core";
 import { createSignal, onMount, onCleanup, Show } from "solid-js";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import i18n from "i18next";
 
 export function Titlebar(props: { channel?: string; status?: string }) {
   const [maximized, setMaximized] = createSignal(false);
   const [failed, setFailed] = createSignal(false);
-  const title = (key: string) => String(i18n.t(key));
+  const title = (key: string) => String(localized(key));
   async function syncSize() {
     try {
       setMaximized(await getCurrentWindow().isMaximized());
@@ -21,6 +23,14 @@ export function Titlebar(props: { channel?: string; status?: string }) {
   async function run(action: "minimize" | "toggleMaximize" | "close") {
     setFailed(false);
     try {
+      if (action === "minimize" && !props.channel && options.tray) {
+        try {
+          await invoke("desktop_option", { key: "hide" });
+          return;
+        } catch {
+          /* fall back to minimize */
+        }
+      }
       await getCurrentWindow()[action]();
       if (action === "toggleMaximize") await syncSize();
     } catch {

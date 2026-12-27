@@ -1,0 +1,222 @@
+:root[data-theme="dark"][data-palette="AMOLED"] {
+  --canvas: #000;
+  --surface: #0b0c0d;
+  --raised: #141618;
+  --line: #212426;
+}
+:root[data-theme="dark"][data-palette="Slate"] {
+  --canvas: #23272e;
+  --surface: #1b1f27;
+  --raised: #333946;
+  --line: #434b5b;
+  --tint: #25453c;
+}
+.history article {
+  font-family: var(--chat-font, "Segoe UI"), sans-serif;
+  font-size: var(--chat-size, 15px);
+  line-height: var(--line-height, 1.55);
+}
+.large .history article {
+  font-size: var(--chat-size, 18px);
+}
+.zebra .history article[data-even="true"]:not(.personal, .keyword, :hover) {
+  background: color-mix(in srgb, var(--muted) 7%, var(--canvas));
+}
+.lines .history article {
+  border-bottom: 1px solid var(--line);
+}
+.hideTime article time {
+  display: none;
+}
+.hideColors article .nickname bdi {
+  color: var(--accent);
+  background-image: none !important;
+}
+article[data-found="true"] {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.top {
+  gap: 7px;
+}
+.hubButton {
+  position: relative;
+}
+.hubButton sup {
+  position: absolute;
+  top: 0;
+  right: 0;
+  padding: 1px 3px;
+  background: var(--fill);
+  color: #11382b;
+  line-height: 1.1;
+  font-weight: 700;
+  border-radius: 6px;
+}
+.hub {
+  position: absolute;
+  top: 80px;
+  bottom: 36px;
+  left: 0;
+  width: min(304px, 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  z-index: 6;
+  padding: 12px;
+  background: var(--surface);
+  border-right: 1px solid var(--line);
+  box-shadow: 5px 8px 16px #0002;
+  font-size: 13px;
+  overflow: auto;
+}
+.hubHead,
+.hubFilters,
+.channelRow {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.hubFilters {
+  flex-wrap: wrap;
+}
+.hub button {
+  padding: 7px 8px;
+  color: var(--secondary);
+}
+.hubHead button:last-child {
+  margin-left: auto;
+  font-size: 18px;
+  line-height: 1;
+}
+.hub button[aria-pressed="true"],
+.hubButton[aria-pressed="true"] {
+  background: var(--tint);
+  color: var(--accent);
+  font-weight: 600;
+}
+.hub input,
+.hub select,
+.settingGroup select,
+.settingGroup input:not([type="checkbox"], [type="range"]) {
+  background: var(--canvas);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 7px 9px;
+  min-width: 0;
+  color: var(--text);
+}
+.settingGroup select,
+.settingGroup input:not([type="checkbox"], [type="range"]) {
+  max-width: 49%;
+}
+.settingGroup input[type="color"] {
+  height: 32px;
+  width: 60px;
+}
+.hubScroll {
+  overflow: auto;
+  scrollbar-width: thin;
+  flex: 1;
+  min-height: 80px;
+}
+.channelRow {
+  border-bottom: 1px solid var(--line);
+}
+.channelRow.current {
+  box-shadow: inset 2px 0 var(--accent);
+}
+.channelRow button:first-child {
+  display: flex;
+  align-items: center;
+  text-align: left;
+  flex: 1;
+  gap: 9px;
+  min-width: 0;
+  padding: 11px 9px;
+}
+.channelRow span {
+  min-width: 0;
+}
+.channelRow small,
+.channelRow b,
+.entry small {
+  display: block;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.channelRow img,
+.channelRow i {
+  background: var(--tint);
+  color: var(--accent);
+  border-radius: 50%;
+  width: 32px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+  font-size: 15px;
+  flex-shrink: 0;
+}
+.channelRow small,
+.entry small {
+  color: var(--muted);
+  font-size: 11px;
+}
+.hub .entry {
+  display: block;
+  width: 100%;
+  text-align: left;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+.entry b {
+  color: var(--accent);
+  margin-right: 4px;
+}
+@media (min-width: 780px) {
+  .withHub .board {
+    margin-left: 304px;
+  }
+  .hub {
+    box-shadow: none;
+  }
+}
+@media (max-width: 660px) {
+  .top {
+    gap: 1px;
+  }
+  .top .utilities button {
+    padding: 4px;
+  }
+  .top .finder {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+  }
+  .top button.account {
+    max-width: 55px;
+  }
+}
+
+.searchTools {
+  margin: 6px 0;
+  overflow-wrap: anywhere;
+}
+.searchTools summary {
+  color: var(--accent);
+  cursor: pointer;
+}
+.searchTools button,
+.hits button {
+  padding: 4px 8px;
+  margin: 2px;
+  background: var(--tint);
+  border-radius: 6px;
+}
+.around {
+  padding: 8px;
+  border-left: 2px solid var(--accent);
+}
