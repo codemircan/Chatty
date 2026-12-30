@@ -8,6 +8,7 @@ try {
     "cargo",
     [
       "test",
+      "--locked",
       "--manifest-path",
       "src-tauri/Cargo.toml",
       "--lib",

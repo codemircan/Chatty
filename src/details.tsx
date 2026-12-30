@@ -1,7 +1,10 @@
+import { drawing } from "./activity";
 import { localized } from "./options";
 import {
   createSignal,
   createMemo,
+  createEffect,
+  untrack,
   createResource,
   For,
   Show,
@@ -197,13 +200,19 @@ export function StreamDetails(p: {
       load(false);
     }
   }
-  void refresh();
-  const timer = setInterval(() => void refresh(), 60000);
-  const clock = setInterval(() => tick(Date.now()), 10000);
+  createEffect(() => {
+    if (!drawing()) return;
+    tick(Date.now());
+    void untrack(refresh);
+    const timer = setInterval(() => void refresh(), 60000);
+    const clock = setInterval(() => tick(Date.now()), 10000);
+    onCleanup(() => {
+      clearInterval(timer);
+      clearInterval(clock);
+    });
+  });
   onCleanup(() => {
     closed = true;
-    clearInterval(timer);
-    clearInterval(clock);
   });
   return (
     <>

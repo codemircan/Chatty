@@ -1,3 +1,4 @@
+import { ui } from "./options";
 import { localized } from "./options";
 import { MoreOptions, L, label } from "./options";
 import { Diagnostics } from "./Diagnostics";
@@ -49,9 +50,20 @@ const groups = [
     title: "General",
     keywords: "layouts workspace presets language dil Türkçe",
   },
-  { title: "Windows", keywords: "tray top startup autostart hotkey" },
-  { title: "Appearance", keywords: "theme system dark light" },
-  { title: "Chat", items: [compact, large] },
+  {
+    title: "Windows",
+    keywords: "tray top startup autostart hotkey tepsi başlangıç üstte kısayol",
+  },
+  {
+    title: "Appearance",
+    keywords:
+      "theme system dark light font palette tema sistem koyu açık yazı tipi satır yüksekliği renk palet",
+  },
+  {
+    title: "Chat",
+    keywords: "saat saniye zaman satır ayraçları kullanıcı",
+    items: [compact, large],
+  },
   {
     title: "Emotes & Badges",
     keywords: "size picker",
@@ -64,7 +76,7 @@ const groups = [
   },
   {
     title: "Notifications & Highlights",
-    keywords: "alerts mentions keywords",
+    keywords: "alerts mentions keywords regex ses sessiz saatler rahatsız etme",
     focus: "highlightTitle",
   },
   {
@@ -113,20 +125,21 @@ function Backup() {
     try {
       if (file.size > 16384) throw Error();
       stage(parseSettings(await file.text()));
-      say("Import appearance settings?");
+      say(ui("Import appearance settings?"));
     } catch {
-      say("Invalid Chatty appearance file. No settings changed.");
+      say(ui("Invalid Chatty appearance file. No settings changed."));
     }
   }
   return (
     <>
       <p>
-        Only theme, chat, emote and link preferences are included. Accounts,
-        messages and channel rules stay on this device.
+        {ui(
+          "Only theme, chat, emote and link preferences are included. Accounts, messages and channel rules stay on this device.",
+        )}{" "}
       </p>
-      <button onClick={download}>Export JSON</button>
+      <button onClick={download}>{ui("Export JSON")}</button>
       <input hidden type="file" accept=".json" ref={input} onChange={read} />
-      <button onClick={() => input.click()}>Import JSON</button>
+      <button onClick={() => input.click()}>{ui("Import JSON")}</button>
       <button
         onClick={() => {
           stage(snapshot(true));
@@ -140,7 +153,9 @@ function Backup() {
         {(data) => (
           <>
             <p>
-              Theme: {data().theme} · Enabled:{" "}
+              {ui("Theme:")} {label(data().theme)} ·{" "}
+              {label(data().style.palette)} · {data().style.font}{" "}
+              {ui("· Enabled:")}{" "}
               {Object.keys(data().options)
                 .filter(
                   (k) =>
@@ -148,13 +163,13 @@ function Backup() {
                     Object.hasOwnProperty.call(snapshot().options, k),
                 )
                 .map((k) => localized(k))
-                .join(", ") || "None"}
+                .join(", ") || ui("None")}
             </p>
             <button
               onClick={() => {
                 applySettings(data());
                 stage();
-                say("Appearance saved.");
+                say(ui("Appearance saved."));
               }}
             >
               {L("Apply changes", "Değişiklikleri uygula")}
@@ -165,7 +180,7 @@ function Backup() {
                 say("");
               }}
             >
-              Cancel
+              {ui("Cancel")}{" "}
             </button>
           </>
         )}
@@ -182,11 +197,16 @@ export function Settings(p: { channel: string }) {
       g.title,
       label(g.title),
       g.keywords,
+      g.title === "Keyboard Shortcuts"
+        ? shortcuts.map((s) => label(s[0])).join(" ")
+        : "",
       ...(g.items ?? []).map((i) => localized(i.key)),
     ]
       .join(" ")
-      .toLowerCase()
-      .includes(query().trim().toLowerCase());
+      .toLocaleLowerCase(document.documentElement.lang)
+      .includes(
+        query().trim().toLocaleLowerCase(document.documentElement.lang),
+      );
   const visible = () => groups.filter(matches);
   function jump(title: string) {
     select(title);
@@ -203,7 +223,7 @@ export function Settings(p: { channel: string }) {
     <>
       <button
         aria-label={localized("visuals")}
-        title="Settings (Ctrl + ,)"
+        title={ui("Settings (Ctrl + ,)")}
         onClick={openSettings}
       >
         <svg
@@ -225,7 +245,7 @@ export function Settings(p: { channel: string }) {
         <Portal>
           <dialog
             class="settings"
-            aria-label="Settings"
+            aria-label={label("Settings")}
             ref={(el) => {
               dialog = el;
               search("");
@@ -306,6 +326,12 @@ export function Settings(p: { channel: string }) {
                       </div>
                     </Show>
                     <Show when={g.title === "Emotes & Badges"}>
+                      <p>
+                        {L(
+                          "In split view, animated images play in the focused chat. Select another chat to play its animations.",
+                          "Bölünmüş görünümde hareketli görseller odaktaki sohbette oynatılır. Başka bir sohbetin animasyonlarını görmek için o sohbeti seçin.",
+                        )}
+                      </p>
                       <label>
                         {L("Emote size", "İfade boyutu")} · {emoteSize()} px
                         <input

@@ -1,8 +1,9 @@
+import { drawing } from "./activity";
+import { ui } from "./options";
 import {
   createSignal,
   createMemo,
   onCleanup,
-  onMount,
   Show,
   createEffect,
 } from "solid-js";
@@ -58,16 +59,16 @@ export function composeTools(
       if (alive) set({});
     }
   }
-  onMount(() => {
+  onCleanup(() => {
+    alive = false;
+    clearTimeout(timer);
+  });
+  createEffect(() => {
+    if (!drawing()) return;
+    tick(Date.now());
     void update();
     const refresh = window.setInterval(update, 60000);
-    const clock = window.setInterval(() => tick(Date.now()), 1000);
-    onCleanup(() => {
-      alive = false;
-      clearInterval(refresh);
-      clearInterval(clock);
-      clearTimeout(timer);
-    });
+    onCleanup(() => clearInterval(refresh));
   });
   createEffect(() => {
     draft();
@@ -94,17 +95,27 @@ export function composeTools(
       : remaining((last[id] ?? 0) + (mode().slow ?? 0) * 1000);
   const timeout = () => remaining(mode().until ?? 0);
   const blocked = () => !!mode().banned || timeout() > 0 || slow() > 0;
+  // Wake the composer only while a visible countdown is running.
+  const countdown = createMemo(
+    () => drawing() && (slow() > 0 || timeout() > 0),
+  );
+  createEffect(() => {
+    if (!countdown()) return;
+    const clock = window.setInterval(() => tick(Date.now()), 1000);
+    onCleanup(() => clearInterval(clock));
+  });
   const labels = createMemo(() => {
     const m = mode();
     return [
       m.followers &&
-        "Followers only" + (m.minutes ? " · " + m.minutes + " min" : ""),
-      m.subscribers && "Subscribers only",
-      m.emotes && "Emotes only",
-      m.slow ? "Slow mode " + m.slow + "s" : "",
-      slow() > 0 && "Wait " + slow() + "s",
-      timeout() > 0 && "Timeout " + timeout() + "s",
-      m.banned && "Banned",
+        ui("Followers only") +
+          (m.minutes ? " · " + m.minutes + ui(" min") : ""),
+      m.subscribers && ui("Subscribers only"),
+      m.emotes && ui("Emotes only"),
+      m.slow ? ui("Slow mode ") + m.slow + "s" : "",
+      slow() > 0 && ui("Wait ") + slow() + "s",
+      timeout() > 0 && ui("Timeout ") + timeout() + "s",
+      m.banned && ui("Banned"),
     ]
       .filter(Boolean)
       .join("  ·  ");
@@ -156,10 +167,12 @@ export function composeTools(
             <span>{labels()}</span>
           </Show>
           <Show when={hosts().length}>
-            <span>Links · {hosts().join(", ")}</span>
+            <span>
+              {ui("Links ·")} {hosts().join(", ")}
+            </span>
           </Show>
           <Show when={sent() && !draft()}>
-            <span role="status">Sent</span>
+            <span role="status">{ui("Sent")}</span>
           </Show>
         </div>
       </Show>

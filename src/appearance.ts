@@ -1,3 +1,4 @@
+import { styleSnapshot, validateStyle, applyStyle } from "./options";
 import { createSignal, batch } from "solid-js";
 
 export const themes = ["Dark", "Light", "System"] as const;
@@ -95,7 +96,8 @@ sync();
 
 export function snapshot(defaults = false) {
   return {
-    format: "chatty-appearance-v1",
+    format: "chatty-appearance-v2",
+    style: styleSnapshot(defaults),
     emoteSize: defaults ? 30 : emoteSize(),
     theme: defaults ? "Dark" : theme(),
     options: Object.fromEntries(
@@ -106,7 +108,7 @@ export function snapshot(defaults = false) {
 export function parseSettings(text: string): ReturnType<typeof snapshot> {
   const data = JSON.parse(text);
   if (
-    data?.format !== "chatty-appearance-v1" ||
+    !["chatty-appearance-v1", "chatty-appearance-v2"].includes(data?.format) ||
     !themes.includes(data.theme) ||
     items.some((i) => typeof data.options?.[i.key] !== "boolean")
   )
@@ -118,10 +120,15 @@ export function parseSettings(text: string): ReturnType<typeof snapshot> {
     data.emoteSize > 56
   )
     throw Error("Invalid size");
+  data.style =
+    data.format === "chatty-appearance-v1"
+      ? styleSnapshot()
+      : validateStyle(data.style);
   return data;
 }
 export function applySettings(data: ReturnType<typeof snapshot>) {
   batch(() => {
+    applyStyle(data.style);
     chooseTheme(data.theme as Theme);
     resizeEmotes(data.emoteSize);
     items.forEach((i) => i.save(data.options[i.key]));

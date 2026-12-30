@@ -1,3 +1,5 @@
+import { ConnectionIndicator } from "./Diagnostics";
+import { drawing } from "./activity";
 import { localized } from "./options";
 import {
   Hub,
@@ -9,7 +11,14 @@ import {
   focusRow,
   revealMessage,
 } from "./hub";
-import { options, L, initDesktop, signal, quiet } from "./options";
+import {
+  patternErrors,
+  options,
+  L,
+  initDesktop,
+  signal,
+  quiet,
+} from "./options";
 import "./workspace.css";
 import { catalogTask } from "./picker";
 import "./composer.css";
@@ -30,7 +39,13 @@ import {
   username,
   accountOpen,
 } from "./account";
-import { VisualMessage, type VisualLine } from "./visuals";
+import {
+  MessageBody,
+  VisualMessage,
+  PaneMotion,
+  RowReady,
+  type VisualLine,
+} from "./visuals";
 import { createMutable } from "solid-js/store";
 import { untrack, createMemo, onCleanup, batch, Index } from "solid-js";
 import {
@@ -66,6 +81,97 @@ await i18n
 const t = (key: string) => String(localized(key));
 document.title = t("brand");
 type Line = VisualLine;
+type Pin = { message: Line; pinned_by?: string | null };
+type RoomUpdate = { status: string; lines: Line[]; pin?: Pin | null };
+const pins = createMutable<Record<string, Pin | undefined>>(
+  Object.create(null),
+);
+function syncPin(name: string, update: RoomUpdate) {
+  const { pin } = update;
+  if (pin !== undefined) {
+    if (
+      !pin ||
+      pin.message.is_deleted ||
+      pin.message.ignored ||
+      pin.message.filtered
+    )
+      delete pins[name];
+    else pins[name] = pin;
+  }
+  const current = pins[name];
+  if (
+    current &&
+    update.lines.some(
+      (m) =>
+        m.id === current.message.id &&
+        (m.is_deleted || m.filtered || m.ignored),
+    )
+  )
+    delete pins[name];
+}
+function PinnedMessage(p: { name: string }) {
+  const [collapsed, collapse] = createSignal(false);
+  const pin = () => pins[p.name];
+  const id = createMemo(() => pin()?.message.id);
+  createEffect(() => {
+    id();
+    collapse(false);
+  });
+  return (
+    <Show when={pin()}>
+      {(item) => (
+        <div class="chatPin" aria-live="polite">
+          <button
+            class="pinToggle"
+            aria-expanded={!collapsed()}
+            onClick={() => collapse(!collapsed())}
+          >
+            <svg
+              aria-hidden="true"
+              width="15"
+              height="15"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.8"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <path d="m14 3 7 7m-2-2-5 6v4L6 10h4l6-5M3 21l7-7" />
+            </svg>
+            <strong>{L("Pinned message", "Sabitlenmiş mesaj")}</strong>
+            <Show when={item().pinned_by}>
+              {(by) => (
+                <span title={L("Pinned by ", "Sabitleyen ") + by()}>
+                  · <bdi>{by()}</bdi>
+                </span>
+              )}
+            </Show>
+            <svg
+              class="pinChevron"
+              aria-hidden="true"
+              width="14"
+              height="14"
+              viewBox="0 0 16 16"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.6"
+            >
+              <path d="m3 10 5-5 5 5" />
+            </svg>
+          </button>
+          <Show when={!collapsed()}>
+            <div class="pinText">
+              <bdi>{item().message.sender.username}</bdi>{" "}
+              <MessageBody line={item().message} links />
+            </div>
+          </Show>
+        </div>
+      )}
+    </Show>
+  );
+}
+
 const time = createMemo(
   () =>
     new Intl.DateTimeFormat(options.language, {
@@ -87,7 +193,18 @@ function History(props: {
 }) {
   let el!: HTMLDivElement;
   const [paused, pause] = createSignal(false);
-  const incoming = createMemo(() => props.lines.filter((l) => !l.ignored));
+  // Isolate this pane from other tabs. While hidden, only the live buffer
+  // and notification pipeline advance, never the virtualized message tree.
+  const source = createMemo<Line[]>(
+    (old) => (drawing() ? props.lines : old),
+    [],
+  );
+  const incoming = createMemo(() => {
+    const lines = source();
+    return lines.some((l) => l.ignored)
+      ? lines.filter((l) => !l.ignored)
+      : lines;
+  });
   const actions = createMessageActions(
     props.name,
     incoming,
@@ -99,7 +216,7 @@ function History(props: {
   const rows = createMemo<Line[]>((previous) => {
     const next = incoming();
     if (!held() || !previous.length || !next.length) return next;
-    const changed = new Map(props.lines.map((row) => [row.id, row]));
+    const changed = new Map(source().map((row) => [row.id, row]));
     const hovering = !!preview();
     return previous
       .map((row) => {
@@ -120,13 +237,24 @@ function History(props: {
       })
       .filter((row) => !row.ignored);
   }, []);
+  // Initial layout measures rows at the top before following the latest
+  // message. Avoid fetching those assets and the offscreen overscan rows.
+  const reveal = new WeakMap<Element, () => void>();
+  const observer = new IntersectionObserver((entries) => {
+    for (const entry of entries) {
+      if (!entry.isIntersecting) continue;
+      reveal.get(entry.target)?.();
+      observer.unobserve(entry.target);
+    }
+  });
+  onCleanup(() => observer.disconnect());
   const list = createVirtualizer({
     get count() {
       return rows().length;
     },
     getScrollElement: () => el,
     estimateSize: () => 36,
-    overscan: 6,
+    overscan: 2,
   });
   const [found, mark] = createSignal("");
   createEffect(() => {
@@ -145,10 +273,10 @@ function History(props: {
     lastTop = 0,
     lastHeight = 0;
   function follow() {
-    if (frame || held()) return;
+    if (frame || held() || !drawing()) return;
     frame = requestAnimationFrame(() => {
       frame = 0;
-      if (!held()) {
+      if (drawing() && !held()) {
         el.scrollTop = el.scrollHeight;
         lastTop = el.scrollTop;
         lastHeight = el.scrollHeight;
@@ -156,6 +284,11 @@ function History(props: {
     });
   }
   createEffect(() => {
+    if (!drawing()) {
+      cancelAnimationFrame(frame);
+      frame = 0;
+      return;
+    }
     rows();
     list.getTotalSize();
     follow();
@@ -186,11 +319,14 @@ function History(props: {
               pause(true);
           }}
           onScroll={() => {
+            if (!drawing()) return;
             const gap = el.scrollHeight - el.scrollTop - el.clientHeight;
             if (gap <= 2) pause(false);
             else if (
+              // A pending bottom alignment can temporarily move scrollTop
+              // backwards as the virtualizer remeasures wrapped messages.
               el.scrollTop < lastTop - 2 &&
-              (el.scrollTop === 0 || el.scrollHeight === lastHeight)
+              (el.scrollTop === 0 || (!frame && el.scrollHeight === lastHeight))
             )
               pause(true);
             lastHeight = el.scrollHeight;
@@ -209,6 +345,13 @@ function History(props: {
               <For each={list.getVirtualItems()}>
                 {(item) => {
                   const line = createMemo(() => rows()[item.index]);
+                  const [ready, show] = createSignal(false);
+                  function measure(node: HTMLElement) {
+                    list.measureElement(node);
+                    reveal.set(node, () => show(true));
+                    observer.observe(node);
+                    onCleanup(() => observer.unobserve(node));
+                  }
                   return (
                     <Show when={line()}>
                       <article
@@ -230,19 +373,21 @@ function History(props: {
                           props.who ?? username(),
                         )}
                         data-index={item.index}
-                        ref={(node) => list.measureElement(node)}
+                        ref={measure}
                         style={{
                           transform: "translateY(" + item.start + "px)",
                         }}
                       >
                         <time>{timestamp(line().created_at)}</time>
-                        <VisualMessage
-                          channel={props.name}
-                          line={line()}
-                          inspect={() =>
-                            setPanel({ name: props.name, line: line() })
-                          }
-                        />
+                        <RowReady.Provider value={ready}>
+                          <VisualMessage
+                            channel={props.name}
+                            line={line()}
+                            inspect={() =>
+                              setPanel({ name: props.name, line: line() })
+                            }
+                          />
+                        </RowReady.Provider>
                         <actions.Quick line={line()} />
                       </article>
                     </Show>
@@ -273,13 +418,29 @@ function applyBatch(
   lines: Line[],
   notify?: (visible: Line[]) => void,
 ) {
-  const removed = new Set(lines.filter((l) => l.is_deleted).map((l) => l.id));
-  const fresh = lines.filter((l) => !l.is_deleted);
-  notify?.(fresh.filter((l) => !l.filtered && !removed.has(l.id)));
-  const result = prev.concat(fresh).slice(-1000);
-  return removed.size
-    ? result.map((l) => (removed.has(l.id) ? { ...l, is_deleted: true } : l))
-    : result;
+  let removed: Set<string> | undefined;
+  for (const line of lines)
+    if (line.is_deleted) (removed ??= new Set()).add(line.id);
+  const fresh = removed ? lines.filter((l) => !l.is_deleted) : lines;
+  if (notify && fresh.length)
+    notify(
+      fresh.some((l) => l.filtered) || removed
+        ? fresh.filter((l) => !l.filtered && !removed?.has(l.id))
+        : fresh,
+    );
+  // Copy only the surviving rows, even with a full buffer.
+  const limit = 1000;
+  const keep = Math.min(prev.length, Math.max(0, limit - fresh.length));
+  const result = new Array<Line>(keep + Math.min(limit, fresh.length));
+  let at = 0;
+  for (let i = prev.length - keep; i < prev.length; i++) result[at++] = prev[i];
+  for (let i = Math.max(0, fresh.length - limit); i < fresh.length; i++)
+    result[at++] = fresh[i];
+  if (removed)
+    for (let i = 0; i < result.length; i++)
+      if (removed.has(result[i].id))
+        result[i] = { ...result[i], is_deleted: true };
+  return result;
 }
 function Detached(p: { name: string }) {
   const tab: Tab = {
@@ -304,8 +465,10 @@ function Detached(p: { name: string }) {
   });
   const [rows, setRows] = createSignal<Line[]>([]),
     [status, setStatus] = createSignal("connecting");
-  const updates = new Channel<{ status: string; lines: Line[] }>();
-  updates.onmessage = ({ status, lines }) => {
+  const updates = new Channel<RoomUpdate>();
+  updates.onmessage = (update) => {
+    syncPin(p.name, update);
+    const { status, lines } = update;
     if (status === "snapshot") {
       setRows(lines);
       return;
@@ -321,6 +484,7 @@ function Detached(p: { name: string }) {
   return (
     <main class="detached">
       <Titlebar channel={p.name} status={status()} />
+      <PinnedMessage name={p.name} />
       <History name={p.name} lines={rows()} tab={tab} />
       <Composer tab={tab} lines={rows()} />
       <Drawer
@@ -339,16 +503,33 @@ export default function App() {
   const [busy, loading] = createSignal(false);
   const [error, fail] = createSignal("");
   const [status, setStatus] = createSignal<Record<string, string>>({});
-  const streams = new Map<string, Channel<{ status: string; lines: Line[] }>>();
+  const streams = new Map<string, Channel<RoomUpdate>>();
+  async function restorePattern(name: string) {
+    const stream = streams.get(name),
+      pattern = localStorage.getItem("pattern/" + name);
+    if (!stream || !pattern) return;
+    try {
+      await invoke("regex_highlight", { name, pattern });
+      if (streams.get(name) === stream) patternErrors[name] = false;
+    } catch {
+      if (
+        streams.get(name) === stream &&
+        pattern === localStorage.getItem("pattern/" + name)
+      )
+        patternErrors[name] = true;
+    }
+  }
   function watch(name: string) {
     if (streams.has(name)) return;
-    const updates = new Channel<{ status: string; lines: Line[] }>();
+    const updates = new Channel<RoomUpdate>();
     streams.set(name, updates);
     const change = (code: string) =>
       setStatus((prev) => ({ ...prev, [name]: code }));
     change("connecting");
-    updates.onmessage = ({ status, lines }) => {
+    updates.onmessage = (update) => {
       if (streams.get(name) !== updates) return;
+      syncPin(name, update);
+      const { status, lines } = update;
       if (status === "snapshot") {
         setTabs((prev) => ({ ...prev, [name]: lines }));
         return;
@@ -381,13 +562,11 @@ export default function App() {
       .catch(() => {
         /* Keep native Kick emotes if a provider is unavailable. */
       });
-    const pattern = localStorage.getItem("pattern/" + name);
+    patternErrors[name] = false;
     void invoke("watch", { name, updates })
-      .then(() =>
-        pattern
-          ? invoke("regex_highlight", { name, pattern }).catch(() => {})
-          : undefined,
-      )
+      .then(() => {
+        if (streams.get(name) === updates) void restorePattern(name);
+      })
       .catch(() => {
         if (streams.get(name) === updates) {
           streams.delete(name);
@@ -595,6 +774,7 @@ export default function App() {
     if (closing) {
       if (!all().some((x) => x.name === t.name)) {
         streams.delete(t.name);
+        delete pins[t.name];
         catalogTask(t.name);
         forgetTools(t.name);
         setTabs((old) => {
@@ -727,6 +907,7 @@ export default function App() {
       for (const name of [...streams.keys()]) {
         if (!needed.has(name)) {
           streams.delete(name);
+          delete pins[name];
           catalogTask(name);
           forgetTools(name);
           setTabs((prev) => {
@@ -1125,63 +1306,67 @@ export default function App() {
                         </form>
                       }
                     >
-                      {(name) => (
-                        <>
-                          <header>
-                            <button
-                              class="streamButton"
-                              aria-label={t("streamInfo")}
-                              title={t("streamInfo")}
-                              onClick={() => setPanel({ name, stream: true })}
-                            >
-                              <b>{name}</b> ⓘ
-                            </button>
-                            <span
-                              class="connection"
-                              data-state={currentStatus(name)}
-                            >
-                              {t(currentStatus(name))}
-                            </span>
-                            <button
-                              disabled={busy()}
-                              onClick={() => open(name, g, undefined, true)}
-                            >
-                              {t("refresh")}
-                            </button>
-                            <button
-                              class="toolsToggle"
-                              aria-label={t("channelTools")}
-                              title={t("channelTools")}
-                              onClick={() => setPanel({ name })}
-                            >
-                              {activeOverlay(name) ? "● " : ""}☷
-                            </button>
-                          </header>
-                          <Show when={g.mentionsOnly}>
-                            <button
-                              class="mentionBar"
-                              onClick={() => openDialog("mention")}
-                            >
-                              {t("mentionsPanel")} ·{" "}
-                              {d.mention || username() || t("mention")}
-                            </button>
-                          </Show>
-                          <History
-                            who={d.mention || username()}
-                            tab={current()}
-                            name={name}
-                            lines={
-                              g.mentionsOnly
-                                ? (tabs()[name] ?? []).filter(matchesMention)
-                                : (tabs()[name] ?? [])
-                            }
-                          />
-                          <Composer
-                            tab={current()!}
-                            lines={tabs()[name] ?? []}
-                          />
-                        </>
-                      )}
+                      {(name) => {
+                        const empty: Line[] = [];
+                        const channelLines = createMemo(
+                          () => tabs()[name] ?? empty,
+                        );
+                        return (
+                          <>
+                            <header>
+                              <button
+                                class="streamButton"
+                                aria-label={t("streamInfo")}
+                                title={t("streamInfo")}
+                                onClick={() => setPanel({ name, stream: true })}
+                              >
+                                <b>{name}</b> ⓘ
+                              </button>
+                              <ConnectionIndicator
+                                name={name}
+                                status={currentStatus(name)}
+                              />
+                              <button
+                                disabled={busy()}
+                                onClick={() => open(name, g, undefined, true)}
+                              >
+                                {t("refresh")}
+                              </button>
+                              <button
+                                class="toolsToggle"
+                                aria-label={t("channelTools")}
+                                title={t("channelTools")}
+                                onClick={() => setPanel({ name })}
+                              >
+                                {activeOverlay(name) ? "● " : ""}☷
+                              </button>
+                            </header>
+                            <PaneMotion.Provider value={() => g.id === d.focus}>
+                              <PinnedMessage name={name} />
+                              <Show when={g.mentionsOnly}>
+                                <button
+                                  class="mentionBar"
+                                  onClick={() => openDialog("mention")}
+                                >
+                                  {t("mentionsPanel")} ·{" "}
+                                  {d.mention || username() || t("mention")}
+                                </button>
+                              </Show>
+                              <History
+                                who={d.mention || username()}
+                                tab={current()}
+                                name={name}
+                                lines={
+                                  g.mentionsOnly
+                                    ? channelLines().filter(matchesMention)
+                                    : channelLines()
+                                }
+                              />
+                            </PaneMotion.Provider>
+                            <Composer tab={current()!} lines={channelLines()} />
+                          </>
+                        );
+                      }}
                     </Show>
                     <Show when={preview().startsWith(g.id + ":")}>
                       <div class={"preview " + preview().split(":")[1]} />
@@ -1238,6 +1423,16 @@ export default function App() {
         />
       </Show>
       <footer>
+        <For each={Object.keys(tabs()).filter((n) => patternErrors[n])}>
+          {(name) => (
+            <span role="alert">
+              #{name} · {L("Regex not loaded", "Regex yüklenemedi")}{" "}
+              <button onClick={() => void restorePattern(name)}>
+                {L("Retry", "Yeniden dene")}
+              </button>
+            </span>
+          )}
+        </For>
         <Updates />
         <ArchiveIndicator />
         {username() || t("mode")}{" "}

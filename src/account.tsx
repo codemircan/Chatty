@@ -1,3 +1,4 @@
+import { ui } from "./options";
 import { localized } from "./options";
 import { createPicker } from "./picker";
 import { composeTools, resetModes } from "./composeTools";
@@ -341,7 +342,7 @@ function Editor(props: { user: string; tab: Tab; lines: VisualLine[] }) {
               )}
             >
               <button disabled={disabled()} onClick={() => void send()}>
-                Retry send
+                {ui("Retry send")}{" "}
               </button>
             </Show>
           </aside>

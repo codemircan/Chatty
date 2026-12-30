@@ -6,7 +6,9 @@
 
 Enter a Kick channel name or URL. Chatty loads recent history and starts a read-only Centrifugo subscription. Each distinct channel uses one socket and a 1,000-message memory buffer. Closing the last view cancels the stream. History stays in memory unless you enable the local archive.
 
-Live chat indicates subscription acknowledgement, not broadcaster status. After a disconnect Chatty subscribes again, then checks one page of recent history with a five-second timeout. It merges newer messages by ID in timestamp order without replaying alerts. A timer gap of at least 12 seconds (for example, after Windows sleep) also triggers a fresh connection. Long outages can leave gaps. Refresh retrieves recent history. Kick's unofficial endpoints may change.
+A pinned message appears above the chat, including in a detached window. The header identifies who pinned it when Kick provides that information. The body shows the original author, links and emotes. Click the header to collapse or expand it locally. A replacement opens automatically. Removing or deleting a pin clears the card. Local filters and ignored users apply.
+
+Click the signal bars beside the channel name to see the last server signal, last chat event, interruption count and recovered messages. All panels in a visible window share one local status check every five seconds. Checks resume when you restore the window. A green signal means the chat subscription is active. Amber can indicate connection setup, a retry, a 45-second delay in server frames or a possible gap in recovered history. A red signal indicates a connection error. Gray means diagnostics are unavailable. Heartbeats count even in a quiet channel. Broadcast status is shown separately. After a disconnect Chatty subscribes again, then checks one page of recent history with a five-second timeout. It merges newer messages by ID in timestamp order without replaying alerts. A timer gap of at least 12 seconds (for example, after Windows sleep) also triggers a fresh connection. Long outages can leave gaps. Refresh retrieves recent history. Kick's unofficial endpoints may change.
 
 ### Connection diagnostics
 
@@ -30,6 +32,8 @@ Enter a name in Layouts to save the current workspace in local WebView storage. 
 
 ## Reading busy chats
 
+Minimizing a window or hiding it in the tray pauses chat rendering and releases image URLs for that window. Subscriptions, enabled notifications and archiving continue. Restoring the window resumes rendering from the current buffer. A visible window continues to update when another app has focus.
+
 Scroll up to hold the current rows while new messages arrive. Select **Jump to latest** to resume following the stream. Each paused panel retains up to 1,000 additional row references. Messages that have left the channel buffer can no longer reflect later edits or moderation events. **Settings → Chat** saves compact spacing and larger text independently on this device.
 
 ## Settings
@@ -38,7 +42,7 @@ Select the sliders in the top toolbar or press **Ctrl + ,**. Search by setting o
 
 Under **Appearance**, choose **Dark** (default), **Light** or **System**. System tracks the Windows app theme. Open chat windows share these preferences.
 
-**Advanced** exports theme, chat density, text size, emote, badge and link preferences as JSON. Import and reset require confirmation. Check enabled options before applying a file, especially those that contact other sites. Accounts, channel rules, commands, layouts, drafts and archives are excluded.
+**Advanced** exports a v2 JSON backup covering theme, palette, font and size, line spacing, accent and link colors, chat density, row styles, username colors, clock, timestamps, emotes, hidden badges and link preferences. Importing a v1 backup preserves newer appearance options. Windows integration and notification settings are excluded. Import and reset require confirmation. Check enabled options before applying a file, especially those that contact other sites. Accounts, channel rules, commands, layouts, drafts and archives are excluded.
 
 ### Choosing emotes
 
@@ -48,13 +52,13 @@ Filter by channel or provider. Right-click a tile or use the star in its preview
 
 ### Chat appearance
 
-Emotes, animated images and chat badges can be toggled independently. Reduced motion is respected on first launch. Preferences are persisted in WebView local storage. Disabling rendering does not disable catalog updates.
+Emotes, animated images and chat badges can be toggled independently. In split view, animations play in the focused chat. Other panes show still frames and continue receiving messages. Select a different pane to move animation playback there. Detached windows have their own focus. Reduced motion is respected on first launch. Preferences are persisted in WebView local storage. Disabling rendering does not disable catalog updates.
 
 Kick markers and Kick badges are parsed locally. Global 7TV, BetterTTV and FrankerFaceZ catalogs load in the background along with the 7TV set for the channel owner. A 7TV channel alias takes priority over global 7TV, BTTV and FFZ codes. Chatty does not assume that Kick and Twitch accounts with the same name belong to the same person.
 
 7TV paints and badges are off by default. Enabling them sends batches of public Kick sender IDs for rendered rows to 7TV. Only IDs are used for these profile queries. Gradient and image paints are supported. Advanced compositing and shadows are not implemented.
 
-Rust fetches allowlisted image URLs on demand. The image cache uses up to 16 MiB of encoded bytes in memory and targets 128 MiB on disk with periodic pruning and a seven-day expiry. This does not include decoded WebView textures. Unsupported images fall back to text. The optional provider_assets integration test relies on current public catalogs and the cosmetics selected by the test account.
+Rust fetches allowlisted image URLs on demand. The in-memory cache holds up to 192 images or 2 MiB of encoded data, whichever limit is reached first. Files larger than 1 MiB bypass this cache. Large static RGB and RGBA PNG chat badges are downscaled to fit 64 × 64 pixels before reaching the WebView. It evicts the least recently used images first. The disk cache targets 128 MiB with periodic pruning and a seven-day expiry. This does not include decoded WebView textures. Unsupported images fall back to text. The optional provider_assets integration test relies on current public catalogs and the cosmetics selected by the test account.
 
 ## Chat links
 
@@ -189,12 +193,12 @@ Publish the installer, chatty.exe and SHA256SUMS.txt together under a stable vMA
 
 ## Workspace and notifications
 
-- Press **Ctrl+B** for the sidebar. Type a channel and press Enter to open it. Star up to 64 favorites and enter a group name for the active channel. Recent channels, favorites and groups are local to this computer. The sidebar does not import your Kick following list.
+- Press **Ctrl+B** for the sidebar. Type a channel and press Enter to open it. Star up to 64 favorites. Choose **Favorites → Remove** to unstar a channel without closing it or clearing recent history. Enter a group name for the active channel. Recent channels, favorites and groups are local to this computer. The sidebar does not import your Kick following list.
 - The sidebar checks channel metadata while open. Enabling favorite live alerts keeps checking favorites in the background. A transition from offline to live triggers an alert. Opening Chatty during an existing broadcast does not.
 - Press **Ctrl+I** for the last 200 mentions and highlights. Click a message to jump to its row. The inbox and review queue refer to messages in the live buffer. Closing a channel or removing a message can remove the corresponding entry.
 - **Review** flags repeated messages, bursts, multiple links, excessive emotes and uppercase text. Click a flag to inspect the sender. No automatic timeout, deletion or ban is issued.
-- Use **Settings → Notifications & Highlights** for quiet hours, muted channels, sounds, Windows notifications and a channel-specific Rust regex. Enable live alerts in channel tools. Quiet hours use local time and may cross midnight. Quiet mode keeps inbox entries. Desktop alerts omit message text.
-- **Settings → General** switches between English and Turkish. Some advanced tools still use English. Appearance and Chat include dark palettes, custom colors, font, spacing, row separators and timestamp controls.
+- Use **Settings → Notifications & Highlights** for quiet hours, muted channels, sounds, Windows notifications and a channel-specific Rust regex. If a saved regex cannot load, the footer identifies the channel. Choose **Retry** or edit the pattern in Settings. Chat stays connected. Enable live alerts in channel tools. Quiet hours use local time and may cross midnight. Quiet mode keeps inbox entries. Desktop alerts omit message text.
+- **Settings → General** switches between English and Turkish. Appearance and Chat include dark palettes, custom colors, font, spacing, row separators and timestamp controls.
 - **Settings → Windows** offers minimize to tray, always on top, optional startup in the tray and a global **Ctrl+Shift+Space** shortcut to reveal Chatty. Left-click the tray icon to restore the main window. Right-click to exit.
 
 ### Search tips

@@ -546,7 +546,7 @@ dependencies = [
 
 [[package]]
 name = "chatty"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -555,6 +555,7 @@ dependencies = [
  "image",
  "keyring",
  "open",
+ "png",
  "regex",
  "reqwest 0.12.28",
  "rusqlite",

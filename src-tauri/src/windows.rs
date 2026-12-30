@@ -35,6 +35,7 @@ impl Buffer {
         if let Some(listener) = &self.views.primary {
             let _ = listener.send(live::Update {
                 status: "snapshot",
+                pin: Some(self.visible_pin()),
                 lines: self.messages.iter().cloned().collect(),
             });
         }
@@ -44,6 +45,7 @@ impl Buffer {
         for listener in self.views.extra.values().flatten() {
             let _ = listener.send(live::Update {
                 status: "snapshot",
+                pin: Some(self.visible_pin()),
                 lines: self.messages.iter().cloned().collect(),
             });
         }
@@ -97,16 +99,19 @@ pub fn attach_chat(
 ) -> Result<(), &'static str> {
     let mut rooms = state.rooms.lock().map_err(|_| "windowError")?;
     let b = rooms.get_mut(&name).ok_or("missing")?;
+    let pin = Some(b.visible_pin());
     let slot = b.views.extra.get_mut(window.label()).ok_or("windowError")?;
     updates
         .send(live::Update {
             status: "snapshot",
+            pin,
             lines: b.messages.iter().cloned().collect(),
         })
         .map_err(|_| "windowError")?;
     updates
         .send(live::Update {
             status: b.views.status.unwrap_or("connecting"),
+            pin: None,
             lines: vec![],
         })
         .map_err(|_| "windowError")?;
@@ -167,6 +172,7 @@ mod tests {
             assert!(!room.views.empty());
             room.views.publish(&live::Update {
                 status: "live",
+                pin: None,
                 lines: vec![],
             });
         }

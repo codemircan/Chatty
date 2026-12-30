@@ -38,12 +38,12 @@ static TOKENS: LazyLock<regex::Regex> = LazyLock::new(|| {
     regex::Regex::new(r"\[emote:([0-9]{1,20})(?::([^\]\r\n]{1,128}))?\]|[^\s\[]+|\[").unwrap()
 });
 
-async fn json_get(c: &Client, url: &str) -> Value {
+async fn json_get<T: serde::de::DeserializeOwned + Default>(c: &Client, url: &str) -> T {
     let Ok(res) = c.get(url).timeout(Duration::from_secs(5)).send().await else {
-        return Value::Null;
+        return T::default();
     };
     if !res.status().is_success() {
-        return Value::Null;
+        return T::default();
     }
     res.json().await.unwrap_or_default()
 }
@@ -54,22 +54,51 @@ fn insert(map: &mut Codes, source: &'static str, name: &Value, url: String) {
         map.insert(n.into(), (source, url, false));
     }
 }
-fn seven(map: &mut Codes, set: &Value) {
-    for e in set["emotes"].as_array().into_iter().flatten() {
-        if let Some(host) = e["data"]["host"]["url"].as_str() {
-            insert(map, "7TV", &e["name"], format!("https:{host}/2x.webp"));
-            if let Some(code) = e["name"].as_str().and_then(|n| map.get_mut(n)) {
-                code.2 = e["flags"].as_u64().unwrap_or(0) & 1 != 0
-                    || e["data"]["flags"].as_u64().unwrap_or(0) & 256 != 0;
-            }
+// Ignore owner profiles, image variants and other large metadata while parsing.
+#[derive(Default, Deserialize)]
+struct SevenUser {
+    emote_set: Option<SevenSet>,
+}
+#[derive(Default, Deserialize)]
+struct SevenSet {
+    #[serde(default)]
+    emotes: Vec<SevenEmote>,
+}
+#[derive(Deserialize)]
+struct SevenEmote {
+    name: Option<String>,
+    flags: Option<u64>,
+    data: Option<SevenData>,
+}
+#[derive(Deserialize)]
+struct SevenData {
+    flags: Option<u64>,
+    host: Option<SevenHost>,
+}
+#[derive(Deserialize)]
+struct SevenHost {
+    url: Option<String>,
+}
+fn seven(map: &mut Codes, set: SevenSet) {
+    for e in set.emotes {
+        let (Some(name), Some(data)) = (e.name, e.data) else {
+            continue;
+        };
+        let Some(host) = data.host.and_then(|h| h.url) else {
+            continue;
+        };
+        let url = format!("https:{host}/2x.webp");
+        if !name.is_empty() && name.len() <= 128 && crate::media::allowed(&url) {
+            let overlay = e.flags.unwrap_or(0) & 1 != 0 || data.flags.unwrap_or(0) & 256 != 0;
+            map.insert(name, ("7TV", url, overlay));
         }
     }
 }
 async fn globals(c: &Client) -> Codes {
     let (tv, bttv, ffz) = tokio::join!(
         json_get(c, "https://7tv.io/v3/emote-sets/global"),
-        json_get(c, "https://api.betterttv.net/3/cached/emotes/global"),
-        json_get(c, "https://api.frankerfacez.com/v1/set/global")
+        json_get::<Value>(c, "https://api.betterttv.net/3/cached/emotes/global"),
+        json_get::<Value>(c, "https://api.frankerfacez.com/v1/set/global")
     );
     let mut map = Codes::new();
     for id in ffz["default_sets"].as_array().into_iter().flatten() {
@@ -101,17 +130,19 @@ async fn globals(c: &Client) -> Codes {
             )
         }
     }
-    seven(&mut map, &tv);
+    seven(&mut map, tv);
     map
 }
 pub async fn load(c: &Client, user: u64) -> Catalog {
     let url = format!("https://7tv.io/v3/users/kick/{user}");
     let (global, tv) = tokio::join!(
         GLOBAL.get_or_init(|| async { Arc::new(globals(c).await) }),
-        json_get(c, &url)
+        json_get::<SevenUser>(c, &url)
     );
     let mut local = Codes::new();
-    seven(&mut local, &tv["emote_set"]);
+    if let Some(set) = tv.emote_set {
+        seven(&mut local, set);
+    }
     Catalog {
         global: global.clone(),
         local,
@@ -354,7 +385,7 @@ mod tests {
         let mut cat = Catalog::default();
         seven(
             &mut cat.local,
-            &json!({"emotes":[{"name":"hat","flags":1,"data":{"host":{"url":"//cdn.7tv.app/emote/a"}}}]}),
+            serde_json::from_value(json!({"emotes":[{"name":"hat","flags":1,"data":{"host":{"url":"//cdn.7tv.app/emote/a"}}}]})).unwrap(),
         );
         assert!(cat.parts("hat")[0].overlay);
     }

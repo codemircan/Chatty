@@ -783,22 +783,24 @@ bdi {
 .large article {
   font-size: 18px;
 }
-.connection {
-  display: flex;
-  align-items: center;
-  gap: 7px;
+.body header .connection,.titlebar .connection {
+  display:flex;align-items:center;gap:6px;min-width:26px;margin:0;padding:4px 5px;
+  pointer-events:auto;color:var(--secondary);
 }
-.connection::before {
-  content: "";
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: #edb766;
-}
-.connection[data-state="live"]::before {
-  background: var(--fill);
-  box-shadow: 0 0 0 3px #67f59618;
-}
+.connection span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.connection svg {flex:none;color:var(--warning)}
+.connection[data-health="healthy"] svg {color:var(--accent)}
+.connection[data-health="offline"] svg {color:var(--error)}
+.connection:not([data-health="healthy"]) path:nth-child(n+3),
+.connection[data-health="offline"] path:nth-child(2){opacity:.23}
+.connection[data-health="unknown"] svg {color:var(--muted)}
+.healthDialog{margin:auto;width:min(390px,94vw);max-height:90vh;overflow:auto;border:1px solid var(--line);border-radius:14px;background:var(--raised);color:var(--text);padding:16px;font-size:14px;overflow-wrap:anywhere}
+.healthDialog::backdrop{background:#0007}
+.healthDialog>div:first-child{display:flex;align-items:center;justify-content:space-between}
+.healthDialog button{padding:2px 9px;font-size:20px}
+.healthDialog p{margin:6px 0}
+.healthDialog small{display:block;color:var(--muted);margin-top:12px}
+.hub .unfavorite:hover,.hub .unfavorite:focus-visible{color:var(--error);background:var(--dangerSurface)}
 @media (max-width: 520px) {
   article {
     padding-inline: 10px;
@@ -841,7 +843,7 @@ bdi {
   font-size: 13px;
   cursor: default;
 }
-.titlebar > :not(.windowControls) {
+.titlebar > :not(.windowControls, .connection) {
   pointer-events: none;
 }
 .titlebar strong {
@@ -921,9 +923,8 @@ bdi {
     gap: 6px;
     padding-left: 9px;
   }
-  .detached .titlebar .connection {
-    font-size: 0;
-    gap: 0;
+  .detached .titlebar .connection span {
+    display:none;
   }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -1356,3 +1357,38 @@ article.keyword {
 :root[data-theme="light"] bdi:not(.painted) {
   color: color-mix(in srgb, var(--nick, #008557) 44%, #112130);
 }
+
+.chatPin {
+  flex: 0 0 auto;
+  min-width: 0;
+  background: color-mix(in srgb, var(--tint) 42%, var(--surface));
+  border-bottom: 1px solid var(--line);
+  box-shadow: inset 3px 0 var(--accent);
+}
+.pinToggle {
+  display:flex;
+  align-items:center;
+  width:100%;
+  padding:7px 12px;
+  gap:6px;
+  color:var(--accent);
+  font-size:12px;
+  white-space:nowrap;
+  border-radius:0;
+}
+.pinToggle span {color:var(--secondary);overflow:hidden;text-overflow:ellipsis}
+.pinToggle svg {flex:none}
+.pinChevron {margin-left:auto}
+.pinToggle[aria-expanded=false] .pinChevron {transform:rotate(180deg)}
+.pinText {
+  max-height:min(104px,18vh);
+  overflow:auto;
+  overflow-wrap:anywhere;
+  scrollbar-width:thin;
+  overscroll-behavior:contain;
+  padding:0 12px 8px;
+  font-family:var(--chat-font,"Segoe UI"),sans-serif;
+  font-size:var(--chat-size,14px);
+  line-height:1.45;
+}
+.pinText bdi {font-weight:650;margin-right:4px}

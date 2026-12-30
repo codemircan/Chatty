@@ -1,9 +1,19 @@
 import { localized } from "./options";
+import { drawing } from "./activity";
 import { options } from "./options";
 import { Portal } from "solid-js/web";
 import { person } from "./people";
 import { linkedText } from "./links";
-import { createSignal, createEffect, onCleanup, For, Show } from "solid-js";
+import {
+  createContext,
+  useContext,
+  createSignal,
+  createMemo,
+  createEffect,
+  onCleanup,
+  For,
+  Show,
+} from "solid-js";
 import { invoke } from "@tauri-apps/api/core";
 import { createMutable } from "solid-js/store";
 type Part = { overlay?: boolean; text: string; url?: string; source: string };
@@ -27,15 +37,25 @@ export type VisualLine = {
 type Style = { paint?: string; badge?: string };
 import { emotes, motion, badges, styles, previews } from "./appearance";
 const profiles = createMutable<Record<number, Style>>({});
+const hiddenBadges = createMemo(
+  () =>
+    new Set(
+      options.hiddenBadges
+        .toLowerCase()
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean),
+    ),
+);
 const pending = new Set<number>();
 let scheduled = false;
 async function flush() {
-  const ids = Array.from(pending).slice(0, 20);
-  if (!styles.value()) {
+  if (!drawing() || !styles.value()) {
     pending.clear();
     scheduled = false;
     return;
   }
+  const ids = Array.from(pending).slice(0, 20);
   try {
     const data = await invoke<Record<number, Style>>("cosmetics", { ids });
     for (const id of ids) profiles[id] = data[id] ?? {};
@@ -43,9 +63,9 @@ async function flush() {
     for (const id of ids) profiles[id] = {};
   }
   for (const id of ids) pending.delete(id);
-  if (Object.keys(profiles).length > 2048)
-    for (const k of Object.keys(profiles).slice(0, 512))
-      delete profiles[Number(k)];
+  const keys = Object.keys(profiles);
+  if (keys.length > 2048)
+    for (const k of keys.slice(0, 512)) delete profiles[Number(k)];
   if (pending.size) setTimeout(flush, 900);
   else scheduled = false;
 }
@@ -57,41 +77,101 @@ function request(id: number) {
     setTimeout(flush, 200);
   }
 }
-async function load(url: string, animate: boolean) {
-  const data = await invoke<ArrayBuffer>("asset", { url });
-  let blob = new Blob([data]);
-  if (!animate) {
-    const frame = await createImageBitmap(blob);
-    const canvas = new OffscreenCanvas(frame.width, frame.height);
-    canvas.getContext("2d")!.drawImage(frame, 0, 0);
-    frame.close();
-    blob = await canvas.convertToBlob();
+// Only the focused pane plays animations. Keep a shared source when
+// switching focus so a PNG badge never needs a second IPC round trip.
+export const PaneMotion = createContext<() => boolean>(() => true);
+export const RowReady = createContext<() => boolean>(() => true);
+
+function mayAnimate(data: ArrayBuffer) {
+  const b = new Uint8Array(data);
+  if (b[0] === 0x89) {
+    // An APNG declares acTL before the first IDAT chunk.
+    const view = new DataView(data);
+    for (let i = 8; i + 12 <= b.length; i += view.getUint32(i) + 12) {
+      const kind = view.getUint32(i + 4);
+      if (kind === 0x6163544c) return true;
+      if (kind === 0x49444154) return false;
+    }
   }
-  return URL.createObjectURL(blob);
+  if (b[0] === 0x52) return !!(b[20] & 2) && b[15] === 0x58;
+  return b[0] !== 0xff;
 }
-const images = new Map<string, { refs: number; promise: Promise<string> }>();
+
+async function stillFrame(blob: Blob) {
+  const frame = await createImageBitmap(blob);
+  const scale = Math.min(1, 160 / Math.max(frame.width, frame.height));
+  const canvas = new OffscreenCanvas(
+    Math.max(1, Math.round(frame.width * scale)),
+    Math.max(1, Math.round(frame.height * scale)),
+  );
+  try {
+    canvas
+      .getContext("2d", { willReadFrequently: true })!
+      .drawImage(frame, 0, 0, canvas.width, canvas.height);
+  } finally {
+    frame.close();
+  }
+  return URL.createObjectURL(await canvas.convertToBlob());
+}
+
+type ImageEntry = {
+  refs: number;
+  source: Promise<{ blob: Blob; animated: boolean }>;
+  original?: string;
+  still?: Promise<string>;
+};
+const images = new Map<string, ImageEntry>();
+
 export function imageUrl(source: () => string | undefined) {
+  const inPane = useContext(PaneMotion);
+  const ready = useContext(RowReady);
   const [src, set] = createSignal("");
   createEffect(() => {
-    const url = source(),
-      animate = motion.value();
     set("");
+    if (!drawing() || !ready()) return;
+    const url = source();
     if (!url) return;
-    const key = String(animate) + url;
-    const entry = images.get(key) ?? { refs: 0, promise: load(url, animate) };
+    let shared = images.get(url);
+    if (!shared) {
+      shared = {
+        refs: 0,
+        source: invoke<ArrayBuffer>("asset", { url }).then((data) => ({
+          blob: new Blob([data]),
+          animated: mayAnimate(data),
+        })),
+      };
+      images.set(url, shared);
+    }
+    const entry = shared;
     entry.refs++;
-    images.set(key, entry);
-    let alive = true;
-    entry.promise
-      .then((v) => {
-        if (alive) set(v);
-      })
-      .catch(() => {});
+    createEffect(() => {
+      let alive = true;
+      const animate = motion.value() && inPane();
+      entry.source
+        .then(({ blob, animated }) => {
+          if (!alive) return;
+          if (!animated || animate) {
+            set((entry.original ??= URL.createObjectURL(blob)));
+          } else {
+            (entry.still ??= stillFrame(blob))
+              .then((value) => {
+                if (alive) set(value);
+              })
+              .catch(() => {
+                if (alive) set("");
+              });
+          }
+        })
+        .catch(() => {});
+      onCleanup(() => {
+        alive = false;
+      });
+    });
     onCleanup(() => {
-      alive = false;
       if (--entry.refs === 0) {
-        images.delete(key);
-        entry.promise.then((v) => URL.revokeObjectURL(v)).catch(() => {});
+        images.delete(url);
+        if (entry.original) URL.revokeObjectURL(entry.original);
+        entry.still?.then((v) => URL.revokeObjectURL(v)).catch(() => {});
       }
     });
   });
@@ -156,7 +236,7 @@ export function VisualMessage(p: {
   const style = () =>
     !custom() && styles.value() ? profiles[sender().id ?? 0] : undefined;
   createEffect(() => {
-    if (styles.value()) request(sender().id ?? 0);
+    if (drawing() && styles.value()) request(sender().id ?? 0);
   });
   const paint = () => style()?.paint;
   const pattern = imageUrl(() =>
@@ -172,14 +252,13 @@ export function VisualMessage(p: {
     <>
       <Show when={badges.value()}>
         <For
-          each={sender().identity?.badges_v2?.filter(
-            (b) =>
-              !options.hiddenBadges
-                .toLowerCase()
-                .split(",")
-                .map((s) => s.trim())
-                .includes(b.name.toLowerCase()),
-          )}
+          each={
+            hiddenBadges().size
+              ? sender().identity?.badges_v2?.filter(
+                  (b) => !hiddenBadges().has(b.name.toLowerCase()),
+                )
+              : sender().identity?.badges_v2
+          }
         >
           {(b) => <Icon badge url={b.image_url} name={b.name} source="Kick" />}
         </For>

@@ -9,6 +9,7 @@ mod emotes;
 mod links;
 mod live;
 mod media;
+mod pins;
 mod recovery;
 mod studio;
 use reqwest::Client;
@@ -25,7 +26,7 @@ struct Line {
         skip_serializing_if = "Option::is_none"
     )]
     reply: Option<Reply>,
-    #[serde(skip_deserializing)]
+    #[serde(skip_deserializing, skip_serializing_if = "Vec::is_empty")]
     parts: Vec<emotes::Part>,
     id: String,
     content: String,
@@ -101,10 +102,14 @@ struct History {
 }
 #[derive(Deserialize)]
 struct Page {
+    #[serde(default)]
+    pinned_message: serde_json::Value,
     messages: Vec<Line>,
 }
 #[derive(Default)]
 struct Buffer {
+    pinned: Option<Box<pins::Pin>>,
+    pin_revision: u64,
     messages: VecDeque<Line>,
     ids: std::collections::HashSet<String>,
     channel: Option<Channel>,
@@ -168,13 +173,20 @@ async fn get<T: serde::de::DeserializeOwned>(
         _ => Err("network"),
     }
 }
-async fn fetch(client: &Client, name: &str) -> Result<(Channel, Vec<Line>), &'static str> {
+async fn fetch(
+    client: &Client,
+    name: &str,
+) -> Result<(Channel, Vec<Line>, Option<Box<pins::Pin>>), &'static str> {
     let room: Channel = get(client, name.into()).await?;
     let mut page: History = get(client, history_path(&room)).await?;
     page.data
         .messages
         .sort_by(|a, b| a.created_at.cmp(&b.created_at));
-    Ok((room, page.data.messages))
+    Ok((
+        room,
+        page.data.messages,
+        pins::parse(&page.data.pinned_message),
+    ))
 }
 fn history_path(channel: &Channel) -> String {
     // REST history uses the channel ID. Only the live topic uses the chatroom ID.
@@ -186,7 +198,13 @@ async fn recent(
     state: tauri::State<'_, State>,
 ) -> Result<(String, Vec<Line>, bool), &'static str> {
     let name = slug(&input)?;
-    let (channel, lines) = fetch(&state.client, &name).await?;
+    let revision = state
+        .rooms
+        .lock()
+        .map_err(|_| "network")?
+        .get(&name)
+        .map_or(0, |b| b.pin_revision);
+    let (channel, lines, pin) = fetch(&state.client, &name).await?;
 
     let mut rooms = state.rooms.lock().map_err(|_| "network")?;
     if rooms.len() >= 32 && !rooms.contains_key(&name) {
@@ -209,6 +227,10 @@ async fn recent(
         buffer.catalog.decorate(&mut line);
         buffer.tools.apply(&mut line);
         buffer.add(line)
+    }
+    if buffer.pin_revision == revision {
+        buffer.set_pin(pin);
+        buffer.publish_pin();
     }
     Ok((
         name,
@@ -237,6 +259,9 @@ async fn catalog(name: String, state: tauri::State<'_, State>) -> Result<Vec<Lin
     }
     buffer.revision = buffer.revision.wrapping_add(1);
     buffer.refresh_extra();
+    if buffer.pinned.is_some() {
+        buffer.publish_pin();
+    }
     Ok(buffer
         .messages
         .iter()
@@ -269,20 +294,24 @@ fn start_stream(
     state: &State,
 ) -> Result<(), &'static str> {
     let (cancel, mut stop) = tokio::sync::oneshot::channel();
-    let (channel, room) = {
+    let (channel, room, last_frame) = {
         let mut rooms = state.rooms.lock().map_err(|_| "network")?;
         let b = rooms.get_mut(&name).ok_or("missing")?;
-        let c = b.channel.as_ref().ok_or("missing")?;
         b.views.primary = Some(updates);
+        if b.pinned.is_some() && b.cancel.is_none() {
+            b.publish_pin();
+        }
+        let c = b.channel.as_ref().ok_or("missing")?;
         if b.cancel.is_some() {
             b.views.publish(&live::Update {
+                pin: Some(b.visible_pin()),
                 status: b.views.status.unwrap_or("connecting"),
                 lines: vec![],
             });
             return Ok(());
         }
         b.cancel = Some(cancel);
-        (c.id, c.chatroom.id)
+        (c.id, c.chatroom.id, b.health.last_frame.clone())
     };
     let client = state.client.clone();
     let archive = state.archive.clone();
@@ -292,53 +321,70 @@ fn start_stream(
             let mut delay = 2u64;
             let mut reconnect = false;
             loop {
-                let session = live::session(&client, channel, room, reconnect, |mut update| {
-                    delay = 2;
-                    let Ok(mut all) = rooms.lock() else {
-                        return false;
-                    };
-                    let Some(b) = all.get_mut(&name) else {
-                        return false;
-                    };
-                    if update.status == "historyFailed" {
-                        b.health.recovery = "failed";
-                        return true;
-                    }
-                    if update.status == "recovered" {
-                        let fresh = b.recover(update.lines);
-                        if !fresh.is_empty() {
-                            archive.record(&name, &fresh);
-                            b.refresh_all();
-                        }
-                        return true;
-                    }
-                    if !update.lines.is_empty() {
-                        update.lines.retain_mut(|l| {
-                            if l.is_deleted {
-                                b.deleted(&l.id);
-                                return true;
-                            }
-                            if b.ids.contains(&l.id) {
-                                return false;
-                            }
-                            b.catalog.decorate(l);
-                            b.tools.apply(l);
-                            b.add(l.clone());
-                            true
-                        });
-                        if update.lines.is_empty() {
+                let session = live::session(
+                    &client,
+                    channel,
+                    room,
+                    reconnect,
+                    &last_frame,
+                    |mut update| {
+                        delay = 2;
+                        let Ok(mut all) = rooms.lock() else {
+                            return false;
+                        };
+                        let Some(b) = all.get_mut(&name) else {
+                            return false;
+                        };
+                        if update.status == "historyFailed" {
+                            b.health.recovery = "failed";
                             return true;
                         }
-                    }
-                    if !update.lines.is_empty() {
-                        b.health.last_event = Some(chrono::Utc::now().timestamp_millis());
-                    }
-                    let targets = b.views.targets(update.status);
-                    drop(all);
-                    archive.record(&name, &update.lines);
-                    windows::deliver(targets, update);
-                    true
-                });
+                        if let Some(pin) = update.pin.take() {
+                            b.set_pin(pin);
+                            update.pin = Some(b.visible_pin());
+                        }
+                        if update.status == "recovered" {
+                            let fresh = b.recover(update.lines);
+                            if !fresh.is_empty() {
+                                archive.record(&name, &fresh);
+                                b.refresh_all();
+                            } else {
+                                b.publish_pin();
+                            }
+                            return true;
+                        }
+                        if !update.lines.is_empty() {
+                            let revision = b.pin_revision;
+                            update.lines.retain_mut(|l| {
+                                if l.is_deleted {
+                                    b.deleted(&l.id);
+                                    return true;
+                                }
+                                if b.ids.contains(&l.id) {
+                                    return false;
+                                }
+                                b.catalog.decorate(l);
+                                b.tools.apply(l);
+                                b.add(l.clone());
+                                true
+                            });
+                            if revision != b.pin_revision {
+                                update.pin = Some(b.visible_pin());
+                            }
+                            if update.lines.is_empty() && update.pin.is_none() {
+                                return true;
+                            }
+                        }
+                        if !update.lines.is_empty() {
+                            b.health.last_event = Some(chrono::Utc::now().timestamp_millis());
+                        }
+                        let targets = b.views.targets(update.status);
+                        drop(all);
+                        archive.record(&name, &update.lines);
+                        windows::deliver(targets, update);
+                        true
+                    },
+                );
                 let result = tokio::select! {biased;
                   _=live::wake()=>Err("resume"),
                   result=session=>result
@@ -355,6 +401,7 @@ fn start_stream(
                     b.health.last_error = Some(code);
                     b.health.recovery = "pending";
                     b.views.publish(&live::Update {
+                        pin: None,
                         status: if matches!(code, "network" | "resume") {
                             "retry"
                         } else {

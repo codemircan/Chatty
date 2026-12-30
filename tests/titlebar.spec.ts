@@ -16,6 +16,8 @@ for (const [label, width] of [
           if (cmd === "account") return { name: null, managed: false };
           if (cmd === "archive_settings") return { enabled: false, days: 30 };
           if (cmd === "plugin:window|is_maximized") return zoom;
+          if (cmd === "plugin:window|is_visible") return true;
+          if (cmd === "plugin:window|is_minimized") return false;
           if (cmd === "plugin:window|toggle_maximize") zoom = !zoom;
           if (cmd.startsWith("plugin:window|"))
             w.actions.push([cmd.split("|")[1], args.label]);

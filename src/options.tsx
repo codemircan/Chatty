@@ -1,3 +1,4 @@
+import uiStrings from "./locales/ui.tr.json";
 import { createSignal, For, Show } from "solid-js";
 import { createMutable } from "solid-js/store";
 import { invoke } from "@tauri-apps/api/core";
@@ -79,6 +80,8 @@ export function label(k: string) {
         Default: "Varsayılan",
         Slate: "Arduvaz",
         Auto: "Otomatik",
+        "12h": "12 saat",
+        "24h": "24 saat",
         Off: "Kapalı",
         Soft: "Yumuşak",
         Bell: "Çan",
@@ -126,6 +129,50 @@ window.addEventListener("storage", (e) => {
     apply();
   }
 });
+export const patternErrors = createMutable<Record<string, boolean>>({});
+const styleKeys = [
+  "palette",
+  "font",
+  "fontSize",
+  "spacing",
+  "accent",
+  "links",
+  "zebra",
+  "lines",
+  "clock",
+  "seconds",
+  "hideTime",
+  "hideColors",
+  "hiddenBadges",
+] as const;
+export function styleSnapshot(reset = false) {
+  const source = reset ? defaults : options;
+  return Object.fromEntries(styleKeys.map((k) => [k, source[k]])) as Pick<
+    typeof defaults,
+    (typeof styleKeys)[number]
+  >;
+}
+export function validateStyle(v: ReturnType<typeof styleSnapshot>) {
+  if (
+    !v ||
+    styleKeys.some((k) => typeof v[k] !== typeof defaults[k]) ||
+    !fonts.includes(v.font) ||
+    !["Default", "AMOLED", "Slate"].includes(v.palette) ||
+    !["Auto", "12h", "24h"].includes(v.clock) ||
+    !Number.isInteger(v.fontSize) ||
+    (v.fontSize !== 0 && (v.fontSize < 11 || v.fontSize > 28)) ||
+    !Number.isFinite(v.spacing) ||
+    v.spacing < 1.1 ||
+    v.spacing > 2 ||
+    [v.accent, v.links].some((x) => x !== "" && !/^#[a-f0-9]{6}$/i.test(x)) ||
+    v.hiddenBadges.length > 1024
+  )
+    throw Error("Invalid appearance");
+  return Object.fromEntries(styleKeys.map((k) => [k, v[k]])) as typeof v;
+}
+export function applyStyle(v: ReturnType<typeof styleSnapshot>) {
+  patch(validateStyle(v));
+}
 function patch(changes: Partial<typeof defaults>) {
   const next = { ...options, ...changes };
   if (next.language !== options.language)
@@ -252,6 +299,7 @@ export function MoreOptions(p: { group: string; channel: string }) {
     try {
       await invoke("regex_highlight", { name: p.channel, pattern: pattern() });
       localStorage.setItem("pattern/" + p.channel, pattern());
+      patternErrors[p.channel] = false;
       report(L("Saved", "Kaydedildi"));
     } catch {
       report(
@@ -310,7 +358,7 @@ export function MoreOptions(p: { group: string; channel: string }) {
         ])}
         {choice("font", "Chat font", "Sohbet yazı tipi", fonts)}
         <label>
-          {L("Font size", "Yazı boyutu")} · {options.fontSize || "Auto"}
+          {L("Font size", "Yazı boyutu")} · {options.fontSize || label("Auto")}
           <input
             type="range"
             min="11"
@@ -376,6 +424,7 @@ export function MoreOptions(p: { group: string; channel: string }) {
             "Gizli rozetler (virgülle ayırın)",
           )}
           <input
+            maxLength={1024}
             value={options.hiddenBadges}
             onChange={(e) => patch({ hiddenBadges: e.currentTarget.value })}
           />
@@ -389,13 +438,13 @@ export function MoreOptions(p: { group: string; channel: string }) {
         <label>
           {L("Quiet hours", "Sessiz saatler")}
           <input
-            aria-label="Start quiet hours"
+            aria-label={ui("Start quiet hours")}
             type="time"
             value={options.start}
             onChange={(e) => patch({ start: e.currentTarget.value })}
           />
           <input
-            aria-label="End quiet hours"
+            aria-label={ui("End quiet hours")}
             type="time"
             value={options.end}
             onChange={(e) => patch({ end: e.currentTarget.value })}
@@ -429,4 +478,9 @@ export function MoreOptions(p: { group: string; channel: string }) {
 
 export function localized(key: string, params: Record<string, unknown> = {}) {
   return String(i18n.t(key, { ...params, lng: options.language }));
+}
+
+const translations: Record<string, string> = uiStrings;
+export function ui(key: string) {
+  return L(key, translations[key] ?? key);
 }

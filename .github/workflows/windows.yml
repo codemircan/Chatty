@@ -1,0 +1,53 @@
+name: Windows CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Windows x64
+    runs-on: windows-2025
+    timeout-minutes: 45
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Install pnpm
+        run: npm install --global pnpm@11.25.0
+      - name: Install locked dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Set up Rust
+        run: rustup toolchain install stable --profile minimal --component rustfmt,clippy --no-self-update
+      - name: Check Rust formatting
+        run: cargo +stable fmt --manifest-path src-tauri/Cargo.toml --check
+      - name: Build frontend
+        run: pnpm build
+      - name: Test OAuth proxy
+        run: node --test proxy/server.test.mjs
+      - name: Lint Rust
+        run: cargo +stable clippy --locked --manifest-path src-tauri/Cargo.toml --lib --tests -- -D warnings
+      - name: Test Rust without external accounts
+        run: cargo +stable test --locked --manifest-path src-tauri/Cargo.toml --lib
+      - name: Run Edge UI and performance tests
+        run: pnpm exec playwright test
+      - name: Test native WebView2 popout
+        run: node tests/native.mjs

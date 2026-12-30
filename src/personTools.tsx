@@ -1,3 +1,4 @@
+import { ui } from "./options";
 import { createSignal, createMemo, Show, For } from "solid-js";
 import { invoke } from "@tauri-apps/api/core";
 import { person, personKey, savePerson } from "./people";
@@ -36,9 +37,9 @@ export function PersonTools(p: {
       await navigator.clipboard.writeText(
         "https://kick.com/" + encodeURIComponent(user.toLowerCase()),
       );
-      say("Profile link copied.");
+      say(ui("Profile link copied."));
     } catch {
-      say("Clipboard unavailable.");
+      say(ui("Clipboard unavailable."));
     }
   }
   function reset() {
@@ -77,23 +78,24 @@ export function PersonTools(p: {
     <>
       <Show when={top().length}>
         <p>
-          Top emotes in chat ·{" "}
+          {ui("Top emotes in chat ·")}{" "}
           {top()
             .map(([n, c]) => n + " ×" + c)
             .join(", ")}
         </p>
       </Show>
       <button class="toolbutton" onClick={() => void copy()}>
-        Copy profile link
+        {ui("Copy profile link")}{" "}
       </button>
       <details class="commandBox">
-        <summary>Notes & appearance</summary>
+        <summary>{ui("Notes & appearance")}</summary>
         <p>
-          Saved locally for this user in #{p.name}. Visible to anyone using this
-          Windows profile.
+          {ui("Saved locally for this user in #")}
+          {p.name}
+          {ui(". Visible to anyone using this Windows profile.")}{" "}
         </p>
         <label>
-          Personal note
+          {ui("Personal note")}{" "}
           <textarea
             rows={3}
             maxLength={1500}
@@ -102,7 +104,7 @@ export function PersonTools(p: {
           />
         </label>
         <label>
-          Nickname color
+          {ui("Nickname color")}{" "}
           <input
             type="color"
             value={color() || "#40be89"}
@@ -110,7 +112,7 @@ export function PersonTools(p: {
           />
         </label>
         <button class="toolbutton" onClick={() => paint("")}>
-          Use channel color
+          {ui("Use channel color")}{" "}
         </button>
         <label>
           <input
@@ -118,7 +120,7 @@ export function PersonTools(p: {
             checked={highlight()}
             onChange={(e) => mark(e.currentTarget.checked)}
           />
-          Highlight this user
+          {ui("Highlight this user")}{" "}
         </label>
         <button
           class="primary"
@@ -129,33 +131,37 @@ export function PersonTools(p: {
                 color: color(),
                 highlight: highlight(),
               })
-                ? "User preferences saved."
-                : "Unable to save preferences.",
+                ? ui("User preferences saved.")
+                : ui("Unable to save preferences."),
             )
           }
         >
-          Save user preferences
+          {ui("Save user preferences")}{" "}
         </button>
       </details>
       <Show when={msg()}>
         <small role="status">{msg()}</small>
       </Show>
       <details class="commandBox">
-        <summary>Archived messages · @{user}</summary>
+        <summary>
+          {ui("Archived messages · @")}
+          {user}
+        </summary>
         <p>
-          Search local recordings in #{p.name} by username. Only recorded
-          messages are available.
+          {ui("Search local recordings in #")}
+          {p.name}{" "}
+          {ui("by username. Only recorded messages are available.")}{" "}
         </p>
         <fieldset disabled={busy()} onInput={reset}>
           <label>
-            Archive text
+            {ui("Archive text")}{" "}
             <input
               value={query()}
               onInput={(e) => search(e.currentTarget.value)}
             />
           </label>
           <label>
-            From date
+            {ui("From date")}{" "}
             <input
               type="date"
               value={after()}
@@ -163,7 +169,7 @@ export function PersonTools(p: {
             />
           </label>
           <label>
-            Through date
+            {ui("Through date")}{" "}
             <input
               type="date"
               value={before()}
@@ -175,18 +181,18 @@ export function PersonTools(p: {
             disabled={!!after() && !!before() && after() > before()}
             onClick={() => void find(0)}
           >
-            Search archive
+            {ui("Search archive")}{" "}
           </button>
         </fieldset>
         <Show when={failed()}>
-          <p role="alert">Archive unavailable or invalid date range.</p>
+          <p role="alert">{ui("Archive unavailable or invalid date range.")}</p>
         </Show>
         <Show when={rows()}>
           {(hits) => (
             <>
               <For
                 each={hits().slice(0, 50)}
-                fallback={<p>No recorded matches.</p>}
+                fallback={<p>{ui("No recorded matches.")}</p>}
               >
                 {(r) => (
                   <div class="past">
@@ -202,7 +208,7 @@ export function PersonTools(p: {
                   disabled={busy()}
                   onClick={() => void find(offset() - 50)}
                 >
-                  Newer
+                  {ui("Newer")}{" "}
                 </button>
               </Show>
               <Show when={hits().length > 50}>
@@ -210,7 +216,7 @@ export function PersonTools(p: {
                   disabled={busy()}
                   onClick={() => void find(offset() + 50)}
                 >
-                  Older
+                  {ui("Older")}{" "}
                 </button>
               </Show>
             </>

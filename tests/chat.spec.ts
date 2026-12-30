@@ -6,6 +6,7 @@ test.beforeEach(async ({ page }) => {
       __TAURI_INTERNALS__: {
         transformCallback: () => 1,
         invoke: async (cmd: string, args: { input: string }) => {
+          if (cmd === "diagnostics") return (window as any).health ?? [];
           if (cmd === "active_user") return sessionStorage.getItem("testUser");
           if (cmd === "desktop_option") {
             const a = args as any;
@@ -1458,6 +1459,11 @@ test("appearance backup is scoped, validated and confirmed", async ({
   await btn(p, "Settings").click();
   await btn(p, "Light").click();
   await p.getByLabel("Compact rows").check();
+  await p.getByLabel("Dark palette").selectOption("Slate");
+  await p.getByLabel("Chat font").selectOption("Arial");
+  await p.getByLabel("Row dividers").check();
+  await p.getByLabel("Show seconds").check();
+  await p.getByLabel("Hidden badges", { exact: false }).fill("vip");
   const result = p.waitForEvent("download");
   await btn(p, "Export JSON").click();
   const download = await result;
@@ -1468,6 +1474,14 @@ test("appearance backup is scoped, validated and confirmed", async ({
   );
   expect(JSON.stringify(data)).not.toContain("private");
   expect(data.options.compactChat).toBe(true);
+  expect(data.style).toMatchObject({
+    palette: "Slate",
+    font: "Arial",
+    lines: true,
+    seconds: true,
+    hiddenBadges: "vip",
+  });
+  expect(Object.keys(data.style)).toHaveLength(13);
   await btn(p, "Reset appearance").click();
   await btn(p, "Apply changes").click();
   await expect(p.locator("html")).toHaveAttribute("data-theme", "dark");
@@ -1478,10 +1492,33 @@ test("appearance backup is scoped, validated and confirmed", async ({
     buffer: Buffer.from("{}"),
   });
   await expect(p.getByText(/Invalid Chatty appearance/)).toBeVisible();
+  await expect(p.getByLabel("Dark palette")).toHaveValue("Default");
+  const upload = (value: unknown) =>
+    input.setInputFiles({
+      name: "test.json",
+      mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify(value)),
+    });
+  await upload({
+    ...data,
+    style: { ...data.style, accent: "red; display:none" },
+  });
+  await expect(btn(p, "Apply changes")).toHaveCount(0);
   await input.setInputFiles(await download.path());
   await btn(p, "Apply changes").click();
   await expect(p.locator("html")).toHaveAttribute("data-theme", "light");
   await expect(p.getByLabel("Compact rows")).toBeChecked();
+  await expect(p.getByLabel("Dark palette")).toHaveValue("Slate");
+  await expect(p.getByLabel("Show seconds")).toBeChecked();
+  await upload({
+    ...data,
+    format: "chatty-appearance-v1",
+    style: undefined,
+    theme: "Dark",
+  });
+  await btn(p, "Apply changes").click();
+  await expect(p.getByLabel("Chat font")).toHaveValue("Arial");
+  await expect(p.locator("html")).toHaveAttribute("data-theme", "dark");
 });
 
 test("open popout follows theme and density changes without reload", async ({
@@ -1968,4 +2005,304 @@ test("workspace quiet mode keeps inbox and suppresses alerts", async ({
   await expect(p.locator(".chatAlert")).toHaveCount(0);
   await p.locator(".entry").click();
   await expect(p.locator("article.personal")).toBeVisible();
+});
+
+test("deleted mentions leave no stale inbox count", async ({ page: p }) => {
+  await asViewer(p);
+  await enter(p, "one");
+  const badge = btn(p, "Notification center").locator("sup");
+  await p.evaluate(() =>
+    (window as any).pushUpdate({
+      status: "live",
+      lines: ["first", "second"].map((id) => ({
+        id,
+        content: "Hello @Viewer",
+        created_at: new Date().toISOString(),
+        sender: { username: "Bob" },
+      })),
+    }),
+  );
+  await expect(badge).toHaveText("2");
+  for (const id of ["first", "second"]) {
+    await p.evaluate(
+      (id) =>
+        (window as any).pushUpdate({
+          status: "live",
+          lines: [{ id, is_deleted: true }],
+        }),
+      id,
+    );
+    if (id === "first") await expect(badge).toHaveText("1");
+  }
+  await expect(badge).toHaveCount(0);
+  await p.keyboard.press("Control+i");
+  await expect(p.locator(".entry")).toHaveCount(0);
+});
+test("regex restore failure offers retry without stopping live chat", async ({
+  page: p,
+}) => {
+  await p.evaluate(() => {
+    localStorage.setItem("pattern/one", "hello");
+    const api = (window as any).__TAURI_INTERNALS__,
+      old = api.invoke;
+    let failed = false;
+    api.invoke = async (cmd: string, args: any) => {
+      if (cmd === "regex_highlight") {
+        if (!failed) {
+          failed = true;
+          throw "missing";
+        }
+        return;
+      }
+      return old(cmd, args);
+    };
+  });
+  await enter(p, "one");
+  await expect(p.getByRole("alert")).toContainText("Regex not loaded");
+  await p.evaluate(() =>
+    (window as any).pushUpdate({
+      status: "live",
+      lines: [
+        {
+          id: "ok",
+          content: "still live",
+          created_at: new Date().toISOString(),
+          sender: { username: "Bob" },
+        },
+      ],
+    }),
+  );
+  await expect(p.getByText("still live")).toBeVisible();
+  await btn(p, "Retry").click();
+  await expect(p.getByText(/Regex not loaded/)).toHaveCount(0);
+});
+test("Turkish diagnostics, backups and emote picker", async ({ page: p }) => {
+  await asViewer(p);
+  await enter(p, "one");
+  await btn(p, "Settings").click();
+  await p.getByLabel("Language").selectOption("tr");
+  await expect(btn(p, "JSON dışa aktar")).toBeAttached();
+  await btn(p, "Bağlantıları göster").click();
+  await expect(p.getByText(/Geçerli oturum/)).toBeVisible();
+  await p.keyboard.press("Escape");
+  await btn(p, "İfade seç").click();
+  await expect(p.getByPlaceholder("İfade ara")).toBeVisible();
+});
+
+test("Turkish user card, archive and settings search", async ({ page: p }) => {
+  await enter(p, "demo-room");
+  await btn(p, "Settings").click();
+  await p.getByLabel("Language").selectOption("tr");
+  await p.getByLabel("Ayarlarda ara").fill("YAZI TİPİ");
+  await expect(p.getByLabel("Sohbet yazı tipi")).toBeVisible();
+  await btn(p, "Ayarları kapat").click();
+  await btn(p, "Alice geçmişini görüntüle").click();
+  await p.getByText("Notlar ve görünüm").click();
+  await expect(p.getByLabel("Kişisel not")).toBeVisible();
+  await p.getByText(/Arşivlenmiş mesajlar ·/).click();
+  await expect(btn(p, "Arşivde ara")).toBeVisible();
+});
+test("appearance v2 restores all new visual fields only", async ({
+  page: p,
+}) => {
+  await btn(p, "Settings").click();
+  const download = p.waitForEvent("download");
+  await btn(p, "Export JSON").click();
+  const data = JSON.parse(
+    await (
+      await import("node:fs/promises")
+    ).readFile(await (await download).path(), "utf8"),
+  );
+  const style = {
+    palette: "AMOLED",
+    font: "Verdana",
+    fontSize: 19,
+    spacing: 1.75,
+    accent: "#abcdef",
+    links: "#fedcba",
+    zebra: true,
+    lines: true,
+    clock: "24h",
+    seconds: true,
+    hideTime: true,
+    hideColors: true,
+    hiddenBadges: "vip,sub",
+  };
+  data.style = {
+    ...style,
+    autostart: true,
+    top: true,
+    dnd: true,
+    language: "tr",
+  };
+  await p.locator("dialog input[type=file]").setInputFiles({
+    name: "import.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(data)),
+  });
+  await btn(p, "Apply changes").click();
+  await p.reload();
+  expect(
+    await p.evaluate(() =>
+      JSON.parse(localStorage.getItem("chatty.options.3")!),
+    ),
+  ).toMatchObject({ ...style, top: false, dnd: false, language: "en" });
+  await expect(p.locator("html")).toHaveCSS("--accent", "#abcdef");
+});
+
+test("pinned chat messages stay separate, collapse, change and clear", async ({
+  page: p,
+}) => {
+  await enter(p, "one");
+  const push = async (id: string | null, content = "") =>
+    p.evaluate(
+      ({ id, content }) =>
+        (window as any).pushUpdate({
+          status: "live",
+          lines: [],
+          pin:
+            id === null
+              ? null
+              : {
+                  message: { id, content, sender: { username: "Alice" } },
+                  pinned_by: "Mod",
+                },
+        }),
+      { id, content },
+    );
+  const card = p.locator(".chatPin");
+  await push("old", "<script> https://example.com");
+  await expect(card).toContainText("Mod");
+  await expect(card).toContainText("Alice");
+  await expect(card.locator("script")).toHaveCount(0);
+  await expect(card.locator("a")).toBeVisible();
+  await expect(p.locator("article")).toHaveCount(1);
+  await card.getByRole("button").click();
+  await expect(card.locator(".pinText")).toHaveCount(0);
+  await push("new", "replacement");
+  await expect(card).toContainText("replacement");
+  await btn(p, "New channel").click();
+  await enter(p, "two");
+  await expect(card).toHaveCount(0);
+  await btn(p, "one").click();
+  await expect(card).toContainText("replacement");
+  await btn(p, "two").click();
+  await push("two-pin", "second room");
+  await expect(card).toContainText("second room");
+  await push(null);
+  await expect(card).toHaveCount(0);
+  await btn(p, "one").click();
+  await expect(card).toContainText("replacement");
+});
+test("popout shows pinned snapshot and clears a deleted pin", async ({
+  page: p,
+}) => {
+  await p.setViewportSize({ width: 320, height: 390 });
+  await p.goto("/?chat=one");
+  await expect(p.locator("article")).toContainText("shared history");
+  await p.evaluate(() =>
+    (window as any).extra({
+      status: "snapshot",
+      lines: [],
+      pin: {
+        pinned_by: "Streamer",
+        message: {
+          id: "a",
+          sender: { username: "viewer" },
+          content: "a".repeat(1000),
+        },
+      },
+    }),
+  );
+  await expect(p.locator(".chatPin")).toContainText("Streamer");
+  expect(
+    await p
+      .locator(".pinText")
+      .evaluate(
+        (el) =>
+          el.scrollHeight > el.clientHeight && el.scrollWidth <= el.clientWidth,
+      ),
+  ).toBe(true);
+  await p.evaluate(() =>
+    (window as any).extra({
+      status: "live",
+      lines: [{ id: "a", is_deleted: true }],
+    }),
+  );
+  await expect(p.locator(".chatPin")).toHaveCount(0);
+});
+
+test("favorites can be removed without closing the channel or losing recent history", async ({
+  page: p,
+}) => {
+  await enter(p, "one");
+  await p.keyboard.press("Control+b");
+  await btn(p, "Favorite one").click();
+  await btn(p, "Favorites").click();
+  await btn(p, "Remove from favorites · one").click();
+  await expect(p.locator(".channelRow")).toHaveCount(0);
+  await expect(p.locator(".focused header b")).toHaveText("one");
+  await btn(p, "Recent").click();
+  await expect(btn(p, "Favorite one")).toHaveAttribute("aria-pressed", "false");
+  await p.reload();
+  await p.keyboard.press("Control+b");
+  await btn(p, "Favorites").click();
+  await expect(p.getByText(/No favorites yet/)).toBeVisible();
+});
+test("connection health uses server signals and reports recovery gaps", async ({
+  page: p,
+}) => {
+  await p.clock.install();
+  await enter(p, "one");
+  const button = btn(p, "Connection health · #one");
+  const health = async (age: number, recovery: string) =>
+    p.evaluate(
+      ({ age, recovery }) => {
+        const w = window as any;
+        w.health = [
+          {
+            name: "one",
+            status: "live",
+            last_frame: Date.now() - age,
+            last_event: null,
+            disconnects: 2,
+            recovered: 8,
+            buffered: 40,
+            recovery,
+            last_error: "resume",
+          },
+        ];
+        w.pushUpdate({ status: "live", lines: [] });
+      },
+      { age, recovery },
+    );
+  await health(0, "overlap");
+  await button.click();
+  await expect(button).toHaveAttribute("data-health", "healthy");
+  await expect(p.locator(".healthDialog")).toContainText("8 recovered");
+  await expect(p.locator(".healthDialog")).toContainText("Last server signal");
+  await p.keyboard.press("Escape");
+  await expect(p.locator(".healthDialog")).toHaveCount(0);
+  await health(48000, "overlap");
+  await p.clock.fastForward(5100);
+  await expect(button).toHaveAttribute("data-health", "delayed");
+  await health(0, "unverified");
+  await p.clock.fastForward(5100);
+  await expect(button).toHaveAttribute("data-health", "gap");
+  await p.evaluate(() =>
+    (window as any).pushUpdate({ status: "retry", lines: [] }),
+  );
+  await expect(button).toHaveAttribute("data-health", "pending");
+  await p.evaluate(() =>
+    (window as any).pushUpdate({ status: "blocked", lines: [] }),
+  );
+  await expect(button).toHaveAttribute("data-health", "offline");
+});
+test("connection health opens at minimum popout width", async ({ page: p }) => {
+  await p.setViewportSize({ width: 290, height: 300 });
+  await p.goto("/?chat=one");
+  await btn(p, "Connection health · #one").click();
+  await expect(p.locator(".healthDialog")).toBeVisible();
+  await btn(p, "Close").click();
+  await expect(p.locator(".healthDialog")).toHaveCount(0);
 });

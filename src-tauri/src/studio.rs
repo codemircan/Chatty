@@ -217,6 +217,9 @@ impl Rules {
 }
 impl Buffer {
     pub fn deleted(&mut self, id: &str) {
+        if self.pinned.as_ref().is_some_and(|p| p.message.id == id) {
+            self.set_pin(None);
+        }
         if let Some(m) = self.messages.iter_mut().find(|m| m.id == id) {
             self.revision = self.revision.wrapping_add(1);
             m.is_deleted = true

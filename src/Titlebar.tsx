@@ -1,8 +1,10 @@
+import { ConnectionIndicator } from "./Diagnostics";
 import { localized } from "./options";
 import { options } from "./options";
 import { invoke } from "@tauri-apps/api/core";
 import { createSignal, onMount, onCleanup, Show } from "solid-js";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { trackWindow, windowVisible } from "./activity";
 
 export function Titlebar(props: { channel?: string; status?: string }) {
   const [maximized, setMaximized] = createSignal(false);
@@ -16,6 +18,7 @@ export function Titlebar(props: { channel?: string; status?: string }) {
     }
   }
   onMount(() => {
+    trackWindow();
     void syncSize();
     window.addEventListener("resize", syncSize);
     onCleanup(() => window.removeEventListener("resize", syncSize));
@@ -26,6 +29,7 @@ export function Titlebar(props: { channel?: string; status?: string }) {
       if (action === "minimize" && !props.channel && options.tray) {
         try {
           await invoke("desktop_option", { key: "hide" });
+          windowVisible(false);
           return;
         } catch {
           /* fall back to minimize */
@@ -43,9 +47,7 @@ export function Titlebar(props: { channel?: string; status?: string }) {
       <strong>{title("brand")}</strong>
       <Show when={props.channel}>
         <b>#{props.channel}</b>
-        <span class="connection" data-state={props.status}>
-          {title(props.status!)}
-        </span>
+        <ConnectionIndicator name={props.channel!} status={props.status!} />
       </Show>
       <Show when={failed()}>
         <small role="alert">{title("windowError")}</small>

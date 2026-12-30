@@ -1,3 +1,4 @@
+import { ui, label as pickerLabel } from "./options";
 import { createSignal, createMemo, For, Show, onCleanup } from "solid-js";
 import { invoke } from "@tauri-apps/api/core";
 import { Icon } from "./visuals";
@@ -228,7 +229,7 @@ export function createPicker(
         <ul
           class="mentionList completions"
           role="listbox"
-          aria-label="Completions"
+          aria-label={ui("Completions")}
         >
           <For each={choices()}>
             {(v, i) => (
@@ -287,8 +288,8 @@ export function createPicker(
       >
         <button
           class="emoteToggle"
-          title="Choose emote"
-          aria-label="Choose emote"
+          title={ui("Choose emote")}
+          aria-label={ui("Choose emote")}
           aria-expanded={open()}
           disabled={p.disabled}
           onMouseDown={(e) => e.preventDefault()}
@@ -320,15 +321,15 @@ export function createPicker(
         <Show when={open()}>
           <div
             role="dialog"
-            aria-label="Emote picker"
+            aria-label={ui("Emote picker")}
             class="picker"
             ref={place}
           >
             <input
               type="search"
               ref={(el) => queueMicrotask(() => el.focus())}
-              aria-label="Search emotes"
-              placeholder="Search emotes"
+              aria-label={ui("Search emotes")}
+              placeholder={ui("Search emotes")}
               onInput={(e) => {
                 search(e.currentTarget.value);
                 more(48);
@@ -346,7 +347,7 @@ export function createPicker(
                       more(48);
                     }}
                   >
-                    {t}
+                    {pickerLabel(t)}
                   </button>
                 )}
               </For>
@@ -358,10 +359,12 @@ export function createPicker(
                   <Show
                     when={failed()}
                     fallback={
-                      <small>{all() ? "No matching emotes" : "Loading…"}</small>
+                      <small>
+                        {all() ? ui("No matching emotes") : ui("Loading…")}
+                      </small>
                     }
                   >
-                    <button onClick={() => void load()}>Retry</button>
+                    <button onClick={() => void load()}>{ui("Retry")}</button>
                   </Show>
                 }
               >
@@ -373,7 +376,7 @@ export function createPicker(
                       v.name +
                       " · " +
                       v.source +
-                      (v.sub ? " · Subscribers only" : "")
+                      (v.sub ? ui(" · Subscribers only") : "")
                     }
                     onFocus={() => inspect(v)}
                     onMouseEnter={() => inspect(v)}
@@ -395,21 +398,21 @@ export function createPicker(
                       <span>★</span>
                     </Show>
                     <Show when={v.sub}>
-                      <small>SUB</small>
+                      <small>{ui("SUB")}</small>
                     </Show>
                   </button>
                 )}
               </For>
               <Show when={results().length > limit()}>
                 <button class="more" onClick={() => more((n) => n + 48)}>
-                  Show more
+                  {ui("Show more")}{" "}
                 </button>
               </Show>
             </div>
             <div class="emoteInfo">
               <Show
                 when={preview()}
-                fallback="Right-click an emote to save it."
+                fallback={ui("Right-click an emote to save it.")}
               >
                 {(v) => (
                   <>
@@ -418,11 +421,11 @@ export function createPicker(
                       <b>{v().name}</b>
                       <br />
                       {v().source}
-                      {v().sub ? " · Subscribers only" : ""}
-                      {v().overlay ? " · Overlay" : ""}
+                      {v().sub ? ui(" · Subscribers only") : ""}
+                      {v().overlay ? ui(" · Overlay") : ""}
                     </div>
                     <button
-                      aria-label="Toggle favorite"
+                      aria-label={ui("Toggle favorite")}
                       aria-pressed={fav.list().includes(keyOf(v()))}
                       onClick={() => toggle(v())}
                     >

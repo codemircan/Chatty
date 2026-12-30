@@ -1,4 +1,4 @@
-import { localized } from "./options";
+import { localized, L } from "./options";
 import { createSignal, For, Show } from "solid-js";
 import i18n from "i18next";
 import type { VisualLine } from "./visuals";
@@ -127,7 +127,7 @@ export function Commands(p: { name: string; open?: boolean }) {
         {t("commandName")}
         <input
           value={key()}
-          placeholder="welcome"
+          placeholder={L("welcome", "hosgeldin")}
           onInput={(e) => setKey(e.currentTarget.value)}
         />
       </label>
@@ -135,7 +135,10 @@ export function Commands(p: { name: string; open?: boolean }) {
         {t("commandBody")}
         <input
           value={text()}
-          placeholder="Welcome to {channel}, {args}!"
+          placeholder={L(
+            "Welcome to {channel}, {args}!",
+            "{channel} kanalına hoş geldin, {args}!",
+          )}
           onInput={(e) => setText(e.currentTarget.value)}
         />
       </label>

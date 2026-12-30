@@ -1,3 +1,4 @@
+import { ui } from "./options";
 import { createSignal, Show, onMount, For } from "solid-js";
 import { invoke } from "@tauri-apps/api/core";
 import { L } from "./options";
@@ -78,7 +79,7 @@ export function Saved(p: { last?: Filter; run: (q: Filter) => void }) {
               {q.before ? new Date(q.before).toLocaleDateString() : ""}
             </button>
             <button
-              aria-label="Remove search"
+              aria-label={ui("Remove search")}
               onClick={() => store(saved().filter((_, n) => i() !== n))}
             >
               ×
@@ -91,14 +92,12 @@ export function Saved(p: { last?: Filter; run: (q: Filter) => void }) {
 }
 export function ExportRows(p: { hits: Hit[] }) {
   function save(format: string) {
-    const rows = p.hits
-      .slice(0, 50)
-      .map((r) => ({
-        time: new Date(r.time).toISOString(),
-        channel: r.channel,
-        user: r.user,
-        text: r.text,
-      }));
+    const rows = p.hits.slice(0, 50).map((r) => ({
+      time: new Date(r.time).toISOString(),
+      channel: r.channel,
+      user: r.user,
+      text: r.text,
+    }));
     const csv = (s: string) =>
       '"' + (/^[\s]*[=+@-]/.test(s) ? "'" : "") + s.replace(/"/g, '""') + '"';
     const body =

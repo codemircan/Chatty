@@ -39,6 +39,8 @@ To send messages, [connect your Kick developer application](docs/guide.md#sign-i
 | Task | How to do it |
 | --- | --- |
 | Follow several channels | Arrange up to 32 channels in 12 panels. Save a layout or move a chat to another monitor. |
+| Read a pinned message | Click the pin header above chat to collapse or expand the message, including in a detached window. |
+| Check a connection | Click the signal bars beside the channel name to see server activity, reconnects and possible gaps in chat history. |
 | Reply without losing your place | Right-click a message to reply, quote, or copy it. Type `@` to complete a username. Each tab keeps its own draft. |
 | Choose an emote | Open the [emote picker](docs/guide.md#choosing-emotes), type a colon to complete a code or right-click a favorite. |
 | Catch important messages | Highlight phrases and mentions, enable taskbar alerts, or ignore a user in one channel. |
@@ -89,6 +91,10 @@ pnpm tauri dev
 ```
 
 Run `pnpm test` for the frontend build, proxy tests, Rust tests, Edge UI tests, and native WebView2 check. Run `pnpm release:windows` to test and package the app. See the [Windows release checklist](docs/guide.md#windows-release-checks) for prerequisites and live checks.
+
+### Windows CI
+
+[Windows CI](.github/workflows/windows.yml) runs on pushes to `main`, pull requests and manual dispatch. It checks Rust formatting and Clippy, builds the frontend, and runs proxy, Rust, Edge and WebView2 tests. The workflow uses read-only repository permissions and requires no Kick account or release credentials. Live service checks stay separate.
 
 ## License
 

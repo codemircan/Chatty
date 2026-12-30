@@ -1,12 +1,16 @@
 use super::*;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
+use std::sync::atomic::{AtomicI64, Ordering};
 use tokio::time::{Duration, Instant, timeout};
 use tokio_tungstenite::{connect_async, tungstenite::Message};
 
 type Result<T> = std::result::Result<T, &'static str>;
 #[derive(Serialize, Clone)]
 pub struct Update {
+    // Omitted means unchanged. Explicit null removes a previous pin.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pin: Option<Option<Box<pins::Pin>>>,
     pub status: &'static str,
     pub lines: Vec<Line>,
 }
@@ -102,10 +106,12 @@ async fn recover(client: &Client, channel: u64) -> Update {
     match page {
         Ok(Ok(page)) => Update {
             status: "recovered",
+            pin: Some(pins::parse(&page.data.pinned_message)),
             lines: page.data.messages,
         },
         _ => Update {
             status: "historyFailed",
+            pin: None,
             lines: vec![],
         },
     }
@@ -115,6 +121,7 @@ pub async fn session(
     channel: u64,
     room: u64,
     reconnect: bool,
+    last_frame: &AtomicI64,
     mut emit: impl FnMut(Update) -> bool,
 ) -> Result<()> {
     let id = uuid::Uuid::new_v4().to_string();
@@ -148,16 +155,20 @@ pub async fn session(
         biased;
         _=tokio::time::sleep_until(deadline)=>return Err("network"),
         _=tokio::time::sleep_until(flush),if !pending.is_empty()=>{
-        if !emit(Update{status:"live",lines:std::mem::take(&mut pending)}){return Ok(())}
+        if !emit(Update{status:"live",pin:None,lines:std::mem::take(&mut pending)}){return Ok(())}
         }
         msg=ws.next()=>{
+        // Transport activity includes heartbeat frames even when nobody is chatting.
+        if matches!(&msg, Some(Ok(Message::Text(_) | Message::Ping(_) | Message::Pong(_)))) {
+            last_frame.store(chrono::Utc::now().timestamp_millis(),Ordering::Relaxed);
+            if subscribed {deadline=Instant::now()+Duration::from_secs(60);}
+        }
         let text=match msg{
         Some(Ok(Message::Text(t)))=>t,
         Some(Ok(Message::Ping(_)))=>{ws.flush().await.map_err(|_|"network")?;continue}
         Some(Ok(Message::Pong(_)))=>continue,
         _=>return Err("network")
         };
-        if subscribed{deadline=Instant::now()+Duration::from_secs(60);}
         for raw in text.lines(){
         let f:Value=serde_json::from_str(raw).map_err(|_|"format")?;
         if f.get("error").is_some()||f["push"].get("disconnect").is_some()||f["push"].get("unsubscribe").is_some(){return Err("network")}
@@ -168,11 +179,14 @@ pub async fn session(
         }else if f["id"]==2 && f["subscribe"].is_object(){
         subscribed=true; deadline=Instant::now()+Duration::from_secs(60);
         if reconnect && !emit(recover(client,channel).await){return Ok(())}
-        if !emit(Update{status:"live",lines:vec![]}){return Ok(())}
+        if !emit(Update{status:"live",pin:None,lines:vec![]}){return Ok(())}
+        }else if subscribed && let Some(pin)=pins::event(&f,&topic){
+        if !pending.is_empty() && !emit(Update{status:"live",pin:None,lines:std::mem::take(&mut pending)}){return Ok(())}
+        if !emit(Update{status:"live",pin:Some(pin),lines:vec![]}){return Ok(())}
         }else if subscribed && let Some(line)=publication(&f,&topic){
         if pending.is_empty(){flush=Instant::now()+Duration::from_millis(50)}
         pending.push(line);
-        if pending.len()>=1000 && !emit(Update{status:"live",lines:std::mem::take(&mut pending)}){return Ok(())}
+        if pending.len()>=1000 && !emit(Update{status:"live",pin:None,lines:std::mem::take(&mut pending)}){return Ok(())}
         }
         }
         }
@@ -204,7 +218,7 @@ mod tests {
     async fn kick_reconnect() {
         let client = kick_client();
         let name = std::env::var("CHATTY_TEST_CHANNEL").unwrap_or("levo".into());
-        let (channel, mut page) = fetch(&client, &name).await.unwrap();
+        let (channel, mut page, _) = fetch(&client, &name).await.unwrap();
         assert!(page.len() > 2);
         let missing = page.pop().unwrap();
         let mut b = Buffer::default();
@@ -219,6 +233,7 @@ mod tests {
                 channel.id,
                 channel.chatroom.id,
                 true,
+                &AtomicI64::new(0),
                 |u| match u.status {
                     "recovered" => {
                         b.recover(u.lines);
@@ -250,9 +265,11 @@ mod tests {
         let c: Channel = get(&client, slug).await.unwrap();
         let mut ack = false;
         let mut received = 0;
+        let pulse = AtomicI64::new(0);
         timeout(
             Duration::from_secs(45),
-            session(&client, c.id, c.chatroom.id, false, |update| {
+            session(&client, c.id, c.chatroom.id, false, &pulse, |update| {
+                assert!(pulse.load(Ordering::Relaxed) > 0);
                 if update.lines.is_empty() {
                     ack = true;
                     println!("subscription confirmed");

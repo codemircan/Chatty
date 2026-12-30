@@ -1,3 +1,4 @@
+import { ui } from "./options";
 import {
   createSignal,
   createMemo,
@@ -40,14 +41,15 @@ export function visited(name: string) {
 }
 const [inbox, log] = createSignal<Entry[]>([]),
   [review, flag] = createSignal<Entry[]>([]),
-  [pending, count] = createSignal(0);
+  [pending, count] = createSignal<Entry[]>([]),
+  [liveUnread, setLiveUnread] = createSignal<string[]>([]);
 export const [hub, displayHub] = createSignal("");
 const [focusRow, jump] = createSignal<Entry>();
 export { focusRow };
 export function revealMessage(name: string, id: string) {
   jump({ name, id, reason: "" });
 }
-export const unreadEvents = pending;
+export const unreadEvents = () => pending().length + liveUnread().length;
 const seen = new Map<
   string,
   { time: number; body: string; repeat: number; burst: number }
@@ -84,12 +86,13 @@ export function observe(
   const hits: VisualLine[] = [],
     a: Entry[] = [],
     b: Entry[] = [];
+  const viewer = self.toLowerCase();
   for (const l of lines) {
     if (
       l.ignored ||
       l.filtered ||
       l.is_deleted ||
-      l.sender.username.toLowerCase() === self.toLowerCase()
+      l.sender.username.toLowerCase() === viewer
     )
       continue;
     const hit = highlight(name, l, who),
@@ -102,7 +105,7 @@ export function observe(
   if (a.length) {
     log((old) => a.reverse().concat(old).slice(0, 200));
     if (hub() !== "Inbox" && !quiet(name))
-      count((v) => Math.min(200, v + a.length));
+      count((old) => [...a, ...old].slice(0, 200));
   }
   if (b.length) flag((old) => b.reverse().concat(old).slice(0, 150));
   return hits;
@@ -112,7 +115,12 @@ const groups = createMutable<Record<string, string>>({});
 function group(name: string) {
   return groups[name] ?? localStorage.getItem("group/" + name) ?? "";
 }
-function ChannelRow(p: { name: string; open: () => void; active: boolean }) {
+function ChannelRow(p: {
+  favoritesView: boolean;
+  name: string;
+  open: () => void;
+  active: boolean;
+}) {
   const v = () => meta[p.name],
     starred = () => favorites().includes(p.name);
   const avatar = imageUrl(() => v()?.avatar);
@@ -133,7 +141,7 @@ function ChannelRow(p: { name: string; open: () => void; active: boolean }) {
           <b>{p.name}</b>
           <small>
             {v()?.live
-              ? "● LIVE · " +
+              ? ui("● LIVE · ") +
                 (v()?.viewers ?? "–") +
                 " · " +
                 (v()?.category ?? "")
@@ -143,13 +151,33 @@ function ChannelRow(p: { name: string; open: () => void; active: boolean }) {
           </small>
         </span>
       </button>
-      <button
-        aria-label={L("Favorite ", "Favori ") + p.name}
-        aria-pressed={starred()}
-        onClick={toggle}
+      <Show
+        when={p.favoritesView}
+        fallback={
+          <button
+            title={
+              starred()
+                ? L("Remove from favorites", "Favorilerden kaldır")
+                : L("Add to favorites", "Favorilere ekle")
+            }
+            aria-label={L("Favorite ", "Favori ") + p.name}
+            aria-pressed={starred()}
+            onClick={toggle}
+          >
+            {starred() ? "★" : "☆"}
+          </button>
+        }
       >
-        {starred() ? "★" : "☆"}
-      </button>
+        <button
+          class="unfavorite"
+          aria-label={
+            L("Remove from favorites", "Favorilerden kaldır") + " · " + p.name
+          }
+          onClick={toggle}
+        >
+          {L("Remove", "Kaldır")}
+        </button>
+      </Show>
     </div>
   );
 }
@@ -216,7 +244,10 @@ export function Hub(p: {
               [name, ...prev.filter((n) => n !== name)].slice(0, 20),
             );
             signal(name, "");
-            count((n) => n + 1);
+            if (hub() !== "Inbox")
+              setLiveUnread((old) =>
+                [name, ...old.filter((n) => n !== name)].slice(0, 20),
+              );
           }
           meta[name] = v;
         } catch {
@@ -230,6 +261,28 @@ export function Hub(p: {
       active = false;
       clearInterval(timer);
     });
+  });
+  const validIds = new WeakMap<VisualLine[], Set<string>>();
+  // Prune permanently when an event leaves the buffer, even with the panel closed.
+  createEffect(() => {
+    const old = pending();
+    if (!old.length) return;
+    const retained = new Set(inbox());
+
+    const valid = old.filter((e) => {
+      if (!retained.has(e)) return false;
+      const rows = p.tabs[e.name];
+      if (!rows) return false;
+      let ids = validIds.get(rows);
+      if (!ids) {
+        ids = new Set<string>();
+        for (const m of rows)
+          if (!m.filtered && !m.is_deleted && !m.ignored) ids.add(m.id);
+        validIds.set(rows, ids);
+      }
+      return ids.has(e.id);
+    });
+    if (valid.length !== old.length) count(valid);
   });
   const entries = createMemo(() => {
     const list =
@@ -256,7 +309,10 @@ export function Hub(p: {
     });
   });
   createEffect(() => {
-    if (hub() === "Inbox") count(0);
+    if (hub() === "Inbox") {
+      count([]);
+      setLiveUnread([]);
+    }
     if (hub()) search("");
   });
   function go(n: string, id?: string) {
@@ -316,7 +372,11 @@ export function Hub(p: {
                 }
               >
                 <For each={liveEvents()}>
-                  {(n) => <button onClick={() => go(n)}>● LIVE · {n}</button>}
+                  {(n) => (
+                    <button onClick={() => go(n)}>
+                      {ui("● LIVE ·")} {n}
+                    </button>
+                  )}
                 </For>
               </Show>
               <div class="hubScroll">
@@ -337,7 +397,7 @@ export function Hub(p: {
                       }}
                     >
                       <small>
-                        {a.reason} · #{a.name}
+                        {ui(a.reason)} · #{a.name}
                       </small>
                       <b>{m.sender.username}</b>{" "}
                       {m.parts?.length
@@ -365,7 +425,7 @@ export function Hub(p: {
             <For each={["All", "Favorites", "Recent", "LIVE"]}>
               {(m) => (
                 <button aria-pressed={mode() === m} onClick={() => filter(m)}>
-                  {label(m)}
+                  {m === "LIVE" ? ui(m) : label(m)}
                 </button>
               )}
             </For>
@@ -400,15 +460,23 @@ export function Hub(p: {
               each={shown()}
               fallback={
                 <p>
-                  {L(
-                    "Open a channel to get started.",
-                    "Başlamak için kanal açın.",
-                  )}
+                  {mode() === "Favorites" && !favorites().length
+                    ? L(
+                        "No favorites yet. Use ☆ in All to add a channel.",
+                        "Henüz favori yok. Tümü sekmesinde ☆ ile kanal ekleyin.",
+                      )
+                    : names().length
+                      ? L("No matching channels", "Eşleşen kanal yok")
+                      : L(
+                          "Open a channel to get started.",
+                          "Başlamak için kanal açın.",
+                        )}
                 </p>
               }
             >
               {(n) => (
                 <ChannelRow
+                  favoritesView={mode() === "Favorites"}
                   name={n}
                   active={p.active === n}
                   open={() => go(n)}

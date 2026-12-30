@@ -3,6 +3,8 @@ use chrono::DateTime;
 
 #[derive(Clone, Serialize)]
 pub struct Health {
+    #[serde(skip)]
+    pub last_frame: std::sync::Arc<std::sync::atomic::AtomicI64>,
     pub disconnects: u64,
     pub recovered: u64,
     pub last_error: Option<&'static str>,
@@ -14,6 +16,7 @@ pub struct Health {
 impl Default for Health {
     fn default() -> Self {
         Self {
+            last_frame: Default::default(),
             disconnects: 0,
             recovered: 0,
             last_error: None,
@@ -28,6 +31,7 @@ pub struct Diagnostic {
     name: String,
     status: &'static str,
     buffered: usize,
+    last_frame: i64,
     #[serde(flatten)]
     health: Health,
 }
@@ -40,6 +44,10 @@ pub fn diagnostics(state: tauri::State<State>) -> Result<Vec<Diagnostic>, ()> {
             name: name.clone(),
             status: b.views.status.unwrap_or("connecting"),
             buffered: b.messages.len(),
+            last_frame: b
+                .health
+                .last_frame
+                .load(std::sync::atomic::Ordering::Relaxed),
             health: b.health.clone(),
         })
         .collect();
